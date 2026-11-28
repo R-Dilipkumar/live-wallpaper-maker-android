@@ -16,6 +16,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.gl.Fbo
 import io.github.rdilipkumar.livewallpapermaker.engine.model.BatteryBehavior
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Conditions
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Direction
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Energy
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TouchKind
 import io.github.rdilipkumar.livewallpapermaker.engine.render.TouchFx
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry
@@ -34,6 +35,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.render.TiltSensor
 import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
 import kotlin.math.min
 
 enum class TriggerEvent { UNLOCK, DOUBLE_TAP, POWER_CHANGED, SCREEN_ON, SCREEN_OFF }
@@ -57,6 +59,10 @@ class WallpaperRenderer(
     /** Called on the render thread when a scene is fully on screen. */
     fun onSceneShown(sceneId: String) {}
   }
+
+  /** The tilt, swipe and time used for the last frame (the editor draws its selection box with it). */
+  @Volatile var lastMotion = MotionInput()
+    private set
 
   private val appContext = context.applicationContext
   private val thread = HandlerThread("lwm-render", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
@@ -91,7 +97,21 @@ class WallpaperRenderer(
   private var fboScene: Fbo? = null
   private var tiltAllowed = true
   private var manualTilt: Pair<Float, Float>? = null
-  private val tilt = TiltSensor(appContext, handler) { requestFrame() }
+  // A tilt changes the picture: mark it for redrawing (a still scene doesn't redraw on its own).
+  private val tilt = TiltSensor(appContext, handler) { markInteractive() }
+
+  /** While the phone is moving or pages are swiped, draw up to 60 fps even if the scene's cap is lower. */
+  private var interactiveUntilMs = 0L
+
+  /** Last time someone moved, touched, swiped or unlocked (battery saver lets animations rest after a while). */
+  private var lastInteractionMs = android.os.SystemClock.uptimeMillis()
+
+  private fun markInteractive() {
+    interactiveUntilMs = android.os.SystemClock.uptimeMillis() + INTERACTIVE_MS
+    lastInteractionMs = android.os.SystemClock.uptimeMillis()
+    dirty = true
+    requestFrame()
+  }
   private var powerSave = false
   private var thermal = PowerManager.THERMAL_STATUS_NONE
 
@@ -172,8 +192,7 @@ class WallpaperRenderer(
   fun setSwipe(x: Float) = handler.post {
     if (x != swipe) {
       swipe = x.coerceIn(0f, 1f)
-      dirty = true
-      requestFrame()
+      markInteractive()
     }
   }
 
@@ -209,6 +228,7 @@ class WallpaperRenderer(
 
   /** A tap at [x],[y] (surface pixels): plays the project's tap effect. */
   fun touch(x: Float, y: Float) = handler.post {
+    lastInteractionMs = android.os.SystemClock.uptimeMillis()
     val p = project ?: return@post
     if (p.settings.touch.kind == TouchKind.NONE) return@post
     touches += Touch(x, y, clockMs)
@@ -233,6 +253,13 @@ class WallpaperRenderer(
   fun setAutoScenes(enabled: Boolean) = handler.post {
     autoScenes = enabled
     handler.removeCallbacks(wakeRunnable)
+    // Tilt scenes need every scene loaded, not just the one being edited.
+    project?.let { p ->
+      makeCurrent()
+      scenesOnScreen(p).forEach { sources?.prepare(it, p) }
+      releaseUnused(p)
+      updateTiltSensor()
+    }
     dirty = true
     requestFrame()
   }
@@ -386,6 +413,7 @@ class WallpaperRenderer(
     visible = v
     if (v) {
       handler.removeCallbacks(stopDecodersRunnable)
+      lastInteractionMs = android.os.SystemClock.uptimeMillis()
       makeCurrent()
       sources?.startVideos()
       lastFrameNanos = 0L
@@ -442,6 +470,7 @@ class WallpaperRenderer(
       }
     }
     currentSceneId = current?.sceneId
+    sources?.imageScale = if (p.settings.energy == Energy.SAVER) 1.0f else 1.5f
     scenesOnScreen(p).forEach { sources?.prepare(it, p) }
     releaseUnused(p)
     updateTiltSensor()
@@ -451,7 +480,30 @@ class WallpaperRenderer(
   }
 
   private fun scenesOnScreen(p: Project): List<Scene> =
-    listOfNotNull(current?.let { p.scene(it.sceneId) }, next?.let { p.scene(it.sceneId) })
+    if (tiltMode(p)) SceneLogic.tiltScenes(p, conditions())
+    else listOfNotNull(current?.let { p.scene(it.sceneId) }, next?.let { p.scene(it.sceneId) })
+
+  /** "Tilt to switch scenes" is on and the wallpaper picks scenes itself (while editing, the chosen scene shows). */
+  private fun tiltMode(p: Project): Boolean =
+    autoScenes && p.switching.byTilt != null && SceneLogic.tiltScenes(p, conditions()).size >= 2
+
+  /** This frame's tilt scenes: the list, the first visible one and how far towards the next (null when off). */
+  private class TiltView(val scenes: List<Scene>, val index: Int, val blend: Float) {
+    val visible: List<Scene> get() = if (blend > BLEND_EPS) listOf(scenes[index], scenes[index + 1]) else listOf(scenes[index])
+  }
+  private var tiltView: TiltView? = null
+
+  private fun computeTiltView(p: Project): TiltView? {
+    val sw = p.switching.byTilt ?: return null
+    if (!autoScenes) return null
+    val scenes = SceneLogic.tiltScenes(p, conditions())
+    if (scenes.size < 2) return null
+    val manual = manualTilt
+    val deg = if (manual != null) (if (sw.forward) manual.second else manual.first) * MANUAL_TILT_DEG
+    else if (sw.forward) tilt.degY else tilt.degX
+    val (i, k) = SceneLogic.tiltPosition(sw, scenes.size, deg)
+    return if (k >= 1f - BLEND_EPS) TiltView(scenes, i + 1, 0f) else TiltView(scenes, i, k)
+  }
 
   private fun releaseUnused(p: Project) {
     val on = scenesOnScreen(p)
@@ -461,8 +513,12 @@ class WallpaperRenderer(
 
   private fun updateTiltSensor() {
     val p = project
+    val byTilt = p != null && tiltMode(p)
     val wanted = visible && tiltAllowed && manualTilt == null && p != null &&
-      scenesOnScreen(p).any { SceneLogic.sceneUsesTilt(it) }
+      (byTilt || scenesOnScreen(p).any { SceneLogic.sceneUsesTilt(it) })
+    // Tilt scenes keep a held angle; otherwise the rest pose slowly follows how the phone is held.
+    tilt.follow = !byTilt
+    tilt.lowRate = p?.settings?.energy == Energy.SAVER
     if (wanted) tilt.start() else tilt.stop()
   }
 
@@ -476,7 +532,7 @@ class WallpaperRenderer(
     handler.removeCallbacks(minuteTick)
     val p = project ?: return
     if (!visible) return
-    val clockText = scenesOnScreen(p).any { s -> sources?.hasClockText(s.id) == true }
+    val clockText = scenesOnScreen(p).any { s -> sources?.hasClockText(s.id) == true || SceneLogic.sceneUsesClock(s) }
     if (!clockText && p.settings.dayCycle <= 0f) return
     val now = System.currentTimeMillis()
     handler.postDelayed(minuteTick, 60_000L - now % 60_000L + 50L)
@@ -484,7 +540,11 @@ class WallpaperRenderer(
 
   /** Frame interval in ns, or null when the wallpaper should freeze (battery saver "pause", overheating). */
   private fun frameIntervalNanos(p: Project): Long? {
-    var fps = p.settings.fpsCap.coerceIn(10, 60)
+    var fps = when (p.settings.energy) {
+      Energy.SAVER -> min(p.settings.fpsCap, 24)
+      Energy.BALANCED -> p.settings.fpsCap
+      Energy.SMOOTH -> 60
+    }.coerceIn(10, 60)
     if (powerSave) when (p.settings.batterySaver) {
       BatteryBehavior.KEEP -> Unit
       BatteryBehavior.REDUCE -> fps = min(fps, 15)
@@ -492,6 +552,9 @@ class WallpaperRenderer(
     }
     if (thermal >= PowerManager.THERMAL_STATUS_CRITICAL) return null
     if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) fps = min(fps, 15)
+    else if (!powerSave && android.os.SystemClock.uptimeMillis() < interactiveUntilMs) {
+      fps = max(fps, if (p.settings.energy == Energy.SAVER) 40 else 60)
+    }
     return 1_000_000_000L / fps
   }
 
@@ -517,17 +580,21 @@ class WallpaperRenderer(
       return
     }
     val interval = frameIntervalNanos(p)
-    val frozen = interval == null || userPaused
+    // Battery saver: once the phone has been still for a while, animations rest until it's used again.
+    val resting = p.settings.energy == Energy.SAVER && autoScenes && next == null &&
+      android.os.SystemClock.uptimeMillis() - lastInteractionMs > REST_AFTER_MS
+    val frozen = interval == null || userPaused || resting
     // Real time while visible (also across idle gaps, so scene timers fire); stopped while frozen.
     if (lastFrameNanos != 0L && !frozen) clockMs += (frameNanos - lastFrameNanos) / 1_000_000.0
     lastFrameNanos = if (frozen) 0L else frameNanos
     makeCurrent()
 
-    updateDirector(p)
+    tiltView = computeTiltView(p)
+    if (tiltView == null) updateDirector(p)
     val src = sources ?: return
     if (!frozen) src.tickVideos { id -> sceneTimeUs(id) }
     val newFrame = src.latchVideos()
-    val onScreen = scenesOnScreen(p)
+    val onScreen = tiltView?.visible ?: scenesOnScreen(p)
     if (src.refreshTexts(System.currentTimeMillis(), onScreen.map { it.id }.toSet())) dirty = true
 
     val transitioning = next != null
@@ -563,6 +630,10 @@ class WallpaperRenderer(
   private val wakeRunnable = Runnable { requestFrame() }
 
   private fun sceneTimeUs(sceneId: String): Long? {
+    tiltView?.let { tv ->
+      // Tilt scenes share one clock; videos in scenes out of view wait.
+      return if (tv.visible.any { it.id == sceneId }) (clockMs * 1000.0).toLong() else null
+    }
     val s = when (sceneId) {
       current?.sceneId -> current
       next?.sceneId -> next
@@ -573,9 +644,9 @@ class WallpaperRenderer(
 
   private fun motionFor(sceneId: String): MotionInput {
     val s = if (current?.sceneId == sceneId) current else next
-    val t = ((clockMs - (s?.startClock ?: clockMs)) / 1000.0).toFloat()
+    val t = if (tiltView != null) (clockMs / 1000.0).toFloat() else ((clockMs - (s?.startClock ?: clockMs)) / 1000.0).toFloat()
     val (tx, ty) = manualTilt ?: (tilt.x to tilt.y)
-    return MotionInput(timeSec = t, swipe = swipe, tiltX = tx, tiltY = ty)
+    return MotionInput(timeSec = t, swipe = swipe, tiltX = tx, tiltY = ty, hour = minuteOfDay() / 60f)
   }
 
   private fun draw(p: Project) {
@@ -600,7 +671,28 @@ class WallpaperRenderer(
     val nxt = next?.let { p.scene(it.sceneId) }
     val tr = transition
     val progress = transitionProgress()
-    if (cur != null && nxt != null && tr != null && progress != null) {
+    val tv = tiltView
+    if (tv != null) {
+      val a = tv.scenes[tv.index]
+      if (tv.blend <= BLEND_EPS) {
+        pt.use(out)
+        dr.draw(a, p, motionFor(a.id), width, height)
+      } else {
+        // Between two tilt scenes: draw both and blend them with the chosen look.
+        val b = tv.scenes[tv.index + 1]
+        val look = p.switching.byTilt?.look ?: TransitionType.CROSSFADE
+        val needMips = look == TransitionType.BLUR
+        val from = ensureFbo(fboFrom, needMips).also { fboFrom = it }
+        val to = ensureFbo(fboTo, needMips).also { fboTo = it }
+        pt.use(Target(from, width, height))
+        dr.draw(a, p, motionFor(a.id), width, height)
+        pt.use(Target(to, width, height))
+        dr.draw(b, p, motionFor(b.id), width, height)
+        if (needMips) { from.generateMipmaps(); to.generateMipmaps() }
+        pt.use(out)
+        drawTransition(pt, Transition(type = if (look == TransitionType.CUT) TransitionType.CROSSFADE else look, direction = Direction.LEFT), tv.blend, from, to)
+      }
+    } else if (cur != null && nxt != null && tr != null && progress != null) {
       val needMips = tr.type == TransitionType.BLUR
       val from = ensureFbo(fboFrom, needMips).also { fboFrom = it }
       val to = ensureFbo(fboTo, needMips).also { fboTo = it }
@@ -632,7 +724,8 @@ class WallpaperRenderer(
         else -> Unit
       }
     }
-    sceneTimeSec = motionFor(current?.sceneId ?: "").timeSec
+    lastMotion = motionFor(current?.sceneId ?: "")
+    sceneTimeSec = lastMotion.timeSec
     core.swap(win)
   }
 
@@ -825,6 +918,7 @@ class WallpaperRenderer(
   }
 
   private fun onTrigger(event: TriggerEvent) {
+    lastInteractionMs = android.os.SystemClock.uptimeMillis()
     val p = project ?: return
     if (!autoScenes) return
     when (event) {
@@ -885,6 +979,12 @@ class WallpaperRenderer(
   private companion object {
     const val TAG = "LwmRenderer"
     const val HIDDEN_DECODER_TIMEOUT_MS = 30_000L
+    const val INTERACTIVE_MS = 450L
+    const val REST_AFTER_MS = 20_000L
+    const val BLEND_EPS = 0.004f
+
+    /** The editor's fake tilt (-1..1) counts as this many degrees for tilt scenes. */
+    const val MANUAL_TILT_DEG = 40f
     const val PREPARE_TIMEOUT_MS = 900.0
     const val RULE_CHECK_MS = 15_000L
   }

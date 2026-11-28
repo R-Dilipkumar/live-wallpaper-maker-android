@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 
 /** H.264 encoder fed through a Surface, written to an MP4 with no audio. */
 internal class VideoEncoder(private val outFile: File, val width: Int, val height: Int, fps: Int, bitrate: Int) {
-  private val codec: MediaCodec = MediaCodec.createEncoderByType(MIME)
+  private val codec: MediaCodec = createEncoder(width, height)
   val inputSurface: Surface
   private val muxer: MediaMuxer
   private var track = -1
@@ -103,18 +103,52 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
     fun pickSize(srcW: Int, srcH: Int, maxShortSide: Int): Pair<Int, Int> {
       var s = min(1f, maxShortSide.toFloat() / max(1, min(srcW, srcH)))
       s = min(s, 2560f / max(1, max(srcW, srcH)))
-      val caps = runCatching {
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-          .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MIME, true) } }
-          .mapNotNull { runCatching { it.getCapabilitiesForType(MIME).videoCapabilities }.getOrNull() }
-      }.getOrDefault(emptyList())
-      repeat(12) {
-        val w = round16(srcW * s)
-        val h = round16(srcH * s)
-        if (caps.isEmpty() || caps.any { c -> runCatching { c.isSizeSupported(w, h) }.getOrDefault(false) }) return w to h
-        s *= 0.85f
-      }
+      val all = encoders().map { it.second }
+      // Prefer a size the main (hardware) encoder takes, so the matching hardware decoder plays it back too;
+      // e.g. MediaTek encodes from 160x128 and decodes from 64x64. Any encoder will do as a fallback.
+      for (caps in listOf(all.take(1), all)) fit(srcW, srcH, s, caps)?.let { return it }
       return round16(srcW * s) to round16(srcH * s)
+    }
+
+    /** Same shape at scale [s] or a bit smaller, else bigger (tiny clips), that one of [caps] accepts. */
+    private fun fit(srcW: Int, srcH: Int, s: Float, caps: List<MediaCodecInfo.VideoCapabilities>): Pair<Int, Int>? {
+      if (caps.isEmpty()) return round16(srcW * s) to round16(srcH * s)
+      fun ok(w: Int, h: Int) = caps.any { c -> supports(c, w, h) }
+      var t = s
+      repeat(12) {
+        val w = round16(srcW * t)
+        val h = round16(srcH * t)
+        if (ok(w, h)) return w to h
+        t *= 0.85f
+      }
+      t = s
+      repeat(12) {
+        t *= 1.25f
+        val w = round16(srcW * t)
+        val h = round16(srcH * t)
+        if (ok(w, h)) return w to h
+      }
+      return null
+    }
+
+    /** Every H.264 encoder on the phone, hardware ones first. */
+    private fun encoders(): List<Pair<String, MediaCodecInfo.VideoCapabilities>> = runCatching {
+      MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        .filter { it.isEncoder && !it.isAlias && it.supportedTypes.any { t -> t.equals(MIME, true) } }
+        .sortedBy { if (it.isHardwareAccelerated) 0 else 1 }
+        .mapNotNull { info -> runCatching { info.name to info.getCapabilitiesForType(MIME).videoCapabilities }.getOrNull() }
+    }.getOrDefault(emptyList())
+
+    private fun supports(c: MediaCodecInfo.VideoCapabilities, w: Int, h: Int) =
+      runCatching { c.isSizeSupported(w, h) }.getOrDefault(false)
+
+    /**
+     * The first encoder that accepts this size. The phone's default H.264 encoder may refuse sizes another one
+     * takes (e.g. MediaTek's hardware encoder and a 96x96 clip), so it is only the fallback.
+     */
+    private fun createEncoder(w: Int, h: Int): MediaCodec {
+      val name = encoders().firstOrNull { (_, c) -> supports(c, w, h) }?.first
+      return if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createEncoderByType(MIME)
     }
 
     private fun round16(v: Float): Int = max(16, (v / 16f).roundToInt() * 16)

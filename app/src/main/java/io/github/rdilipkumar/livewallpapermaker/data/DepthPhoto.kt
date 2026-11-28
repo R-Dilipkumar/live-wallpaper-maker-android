@@ -4,34 +4,28 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
-import com.google.android.gms.common.moduleinstall.InstallStatusListener
-import com.google.android.gms.common.moduleinstall.ModuleInstall
-import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
-import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
-import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.Inpaint
+import io.github.rdilipkumar.livewallpapermaker.engine.creator.MaskFile
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Asset
 import io.github.rdilipkumar.livewallpapermaker.engine.model.AssetKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
+import io.github.rdilipkumar.livewallpapermaker.engine.model.EdgeMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LayerType
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Motion
 import io.github.rdilipkumar.livewallpapermaker.engine.model.MotionPreset
+import io.github.rdilipkumar.livewallpapermaker.engine.model.PhotoEdit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TextFont
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TextSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Transform
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -42,8 +36,11 @@ class CutoutUnavailable(message: String, cause: Throwable? = null) : IOException
 /** The photo has no clear subject to cut out. */
 class NoSubjectFound(message: String) : IOException(message)
 
-/** The two pictures a 3D photo is made of: the filled-in background and the cut-out subject (same size). */
-data class DepthPhoto(val background: Asset, val subject: Asset)
+/**
+ * The pictures a 3D photo is made of: the filled-in background and the cut-out subject (same size), plus the
+ * untouched photo the subject was cut from, so the cut-out can be fixed later in the photo editor.
+ */
+data class DepthPhoto(val background: Asset, val subject: Asset, val original: Asset)
 
 /**
  * One-tap 3D photo: finds the main subject with ML Kit (on the phone; the model comes from Google Play
@@ -56,7 +53,7 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
     val segmenter = SubjectSegmentation.getClient(options)
     try {
       onStatus("Getting the cut-out tool", 0.02f)
-      ensureModule(segmenter, onStatus)
+      CutoutTool.ensure(context, segmenter, onStatus)
       onStatus("Finding the subject", 0.35f)
       val photo = withContext(Dispatchers.IO) { decode(uri) }
       val w = photo.width
@@ -76,61 +73,6 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
       return assets
     } finally {
       runCatching { segmenter.close() }
-    }
-  }
-
-  private suspend fun ensureModule(segmenter: com.google.android.gms.common.api.OptionalModuleApi, onStatus: (String, Float) -> Unit) {
-    val client = ModuleInstall.getClient(context)
-    val available = runCatching { client.areModulesAvailable(segmenter).await().areModulesAvailable() }.getOrElse {
-      throw CutoutUnavailable("This phone doesn't have Google Play services, which the cut-out tool needs", it)
-    }
-    if (available) return
-    try {
-      waitForInstall(client, segmenter, onStatus)
-    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-      throw CutoutUnavailable("The cut-out tool took too long to download", e)
-    }
-  }
-
-  private suspend fun waitForInstall(
-    client: com.google.android.gms.common.moduleinstall.ModuleInstallClient,
-    segmenter: com.google.android.gms.common.api.OptionalModuleApi,
-    onStatus: (String, Float) -> Unit,
-  ) {
-    withTimeout(120_000L) {
-      suspendCancellableCoroutine { cont ->
-        lateinit var listener: InstallStatusListener
-        listener = InstallStatusListener { update ->
-          val p = update.progressInfo
-          if (p != null && p.totalBytesToDownload > 0) {
-            onStatus("Downloading the cut-out tool", 0.02f + 0.3f * p.bytesDownloaded / p.totalBytesToDownload)
-          }
-          when (update.installState) {
-            ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED -> {
-              client.unregisterListener(listener)
-              if (cont.isActive) cont.resume(Unit)
-            }
-            ModuleInstallStatusUpdate.InstallState.STATE_FAILED, ModuleInstallStatusUpdate.InstallState.STATE_CANCELED -> {
-              client.unregisterListener(listener)
-              if (cont.isActive) cont.resumeWithException(CutoutUnavailable("The cut-out tool couldn't be downloaded"))
-            }
-            else -> Unit
-          }
-        }
-        val request = ModuleInstallRequest.newBuilder().addApi(segmenter).setListener(listener).build()
-        client.installModules(request)
-          .addOnSuccessListener { response ->
-            if (response.areModulesAlreadyInstalled()) {
-              client.unregisterListener(listener)
-              if (cont.isActive) cont.resume(Unit)
-            }
-          }
-          .addOnFailureListener { e ->
-            client.unregisterListener(listener)
-            if (cont.isActive) cont.resumeWithException(CutoutUnavailable("The cut-out tool couldn't be downloaded", e))
-          }
-        cont.invokeOnCancellation { client.unregisterListener(listener) }
-      }
     }
   }
 
@@ -188,18 +130,25 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
     storage.assetsDir.mkdirs()
     val bgId = Ids.new("a")
     val subjectId = Ids.new("a")
+    val originalId = Ids.new("a")
     val bgBmp = Bitmap.createBitmap(bgPx, w, h, Bitmap.Config.ARGB_8888)
     File(storage.assetsDir, "$bgId.jpg").outputStream().use { bgBmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
     val subjectBmp = Bitmap.createBitmap(subjectPx, w, h, Bitmap.Config.ARGB_8888)
     File(storage.assetsDir, "$subjectId.png").outputStream().use { subjectBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     thumb(bgId, bgBmp)
     thumb(subjectId, subjectBmp)
+    File(storage.assetsDir, "$originalId.jpg").outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+    MaskFile.write(File(storage.assetsDir, "$subjectId.mask"), w, h, ByteArray(w * h) { (subjectPx[it] ushr 24).toByte() })
     listOf(bgBmp, subjectBmp, smallBmp, filled, photo).forEach { it.recycle() }
 
     val name = label.substringBeforeLast('.').take(20)
     return DepthPhoto(
       Asset(bgId, AssetKind.IMAGE, "$bgId.jpg", w, h, label = "$name background"),
-      Asset(subjectId, AssetKind.IMAGE, "$subjectId.png", w, h, hasAlpha = true, label = "$name subject"),
+      Asset(
+        subjectId, AssetKind.IMAGE, "$subjectId.png", w, h, hasAlpha = true, label = "$name subject",
+        edit = PhotoEdit(sourceId = originalId, maskFile = "$subjectId.mask"),
+      ),
+      Asset(originalId, AssetKind.IMAGE, "$originalId.jpg", w, h, label = "$name"),
     )
   }
 
@@ -221,11 +170,11 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
     fun layers(photo: DepthPhoto, withClock: Boolean): List<Layer> {
       val ken = Motion(preset = MotionPreset.KEN_BURNS, presetAmount = 0.22f, presetPeriodSec = 30f)
       val bg = Layer(
-        id = Ids.new("l"), name = "Background", assetId = photo.background.id,
+        id = Ids.new("l"), name = "Background", assetId = photo.background.id, edges = EdgeMode.MIRROR,
         motion = ken.copy(swipeDepth = 0.03f, tiltDepth = 0.025f), effects = Effects(brightness = -0.04f),
       )
       val subject0 = Layer(
-        id = Ids.new("l"), name = "Subject", assetId = photo.subject.id,
+        id = Ids.new("l"), name = "Subject", assetId = photo.subject.id, edges = EdgeMode.MIRROR,
         motion = ken.copy(swipeDepth = 0.07f, tiltDepth = 0.075f),
       )
       val subject = subject0.copy(transform = Transform(scale = Geometry.overscan(bg) / Geometry.overscan(subject0)))
@@ -243,7 +192,7 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
      */
     fun cardLayers(photo: Asset, withClock: Boolean): List<Layer> {
       val bg = Layer(
-        id = Ids.new("l"), name = "Blurred background", assetId = photo.id,
+        id = Ids.new("l"), name = "Blurred background", assetId = photo.id, edges = EdgeMode.MIRROR,
         effects = Effects(blur = 0.55f, brightness = -0.2f, saturation = 1.15f),
         motion = Motion(swipeDepth = 0.03f, tiltDepth = 0.02f),
       )
@@ -261,11 +210,4 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
       return if (withClock) listOf(bg, card, clock) else listOf(bg, card)
     }
   }
-}
-
-/** Waits for a Play services task without needing another library. */
-private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
-  addOnSuccessListener { if (cont.isActive) cont.resume(it) }
-  addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
-  addOnCanceledListener { cont.cancel() }
 }

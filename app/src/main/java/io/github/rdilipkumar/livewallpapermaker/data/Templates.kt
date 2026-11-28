@@ -2,6 +2,7 @@ package io.github.rdilipkumar.livewallpapermaker.data
 
 import io.github.rdilipkumar.livewallpapermaker.engine.model.BlendMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Direction
+import io.github.rdilipkumar.livewallpapermaker.engine.model.EdgeMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.GradientSpec
@@ -56,8 +57,8 @@ object Templates {
   private fun scene(name: String, vararg layers: Layer, transition: Transition = Transition(), bg: Int = 0xFF000000.toInt()) =
     Scene(id = Ids.new("s"), name = name, layers = layers.toList(), transitionIn = transition, background = bg)
 
-  fun slot(name: String, motion: Motion = Motion(), fit: Fit = Fit.COVER, effects: Effects = Effects(), transform: Transform = Transform()) =
-    Layer(id = Ids.new("l"), name = name, type = LayerType.MEDIA, fit = fit, motion = motion, effects = effects, transform = transform)
+  fun slot(name: String, motion: Motion = Motion(), fit: Fit = Fit.COVER, effects: Effects = Effects(), transform: Transform = Transform(), edges: EdgeMode = EdgeMode.MIRROR) =
+    Layer(id = Ids.new("l"), name = name, type = LayerType.MEDIA, fit = fit, motion = motion, effects = effects, transform = transform, edges = edges)
 
   fun gradient(colors: List<Long>, angle: Float = 90f, flow: Float = 0f, radial: Boolean = false, motion: Motion = Motion()) =
     Layer(

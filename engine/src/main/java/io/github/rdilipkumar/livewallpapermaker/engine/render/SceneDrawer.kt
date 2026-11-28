@@ -30,8 +30,12 @@ internal class SourceStore(
   private val videoSpeed = HashMap<String, Float>()
   private val stickers = HashMap<String, StickerSource>() // by "sceneId/assetId"
   private val texts = HashMap<String, TextSource>() // by "sceneId/layerId"
+  private val lives = HashMap<String, LiveMap>() // by "sceneId/layerId"
   var screenW = 1080
   var screenH = 1920
+
+  /** Pictures are loaded at up to this many times the screen size (less saves memory and battery). */
+  var imageScale = 1.5f
   private var videosStopped = false
   private var project: Project? = null
 
@@ -51,12 +55,22 @@ internal class SourceStore(
 
   fun text(sceneId: String, layer: Layer): TextSource? = texts["$sceneId/${layer.id}"]
 
+  fun live(sceneId: String, layer: Layer): LiveMap? = if (layer.live.isEmpty()) null else lives["$sceneId/${layer.id}"]
+
   /** Makes sure every source the scene needs exists, and starts its videos. */
   fun prepare(scene: Scene, project: Project) {
     this.project = project
-    val maxImage = maxOf(2048, (maxOf(screenW, screenH) * 1.5f).toInt()).coerceAtMost(4096)
+    val maxImage = maxOf(1280, (maxOf(screenW, screenH) * imageScale).toInt()).coerceAtMost(4096)
     for (layer in scene.layers) {
       if (!layer.visible) continue
+      if (layer.type == LayerType.MEDIA && layer.live.isNotEmpty()) {
+        val key = "${scene.id}/${layer.id}"
+        val sig = layer.live.joinToString("|") { it.maskFile }
+        if (lives[key]?.signature != sig) {
+          lives.remove(key)?.release()
+          lives[key] = LiveMap(storage.assetsDir, layer.live)
+        }
+      }
       when (layer.type) {
         LayerType.MEDIA -> {
           val asset = project.asset(layer.assetId) ?: continue
@@ -94,8 +108,10 @@ internal class SourceStore(
     val keepImages = HashSet<String>()
     val keepVideos = HashSet<String>()
     val keepTexts = HashSet<String>()
+    val keepLives = HashSet<String>()
     for (s in scenes) for (l in s.layers) {
       if (!l.visible) continue
+      if (l.live.isNotEmpty()) keepLives += "${s.id}/${l.id}"
       when (l.type) {
         LayerType.MEDIA -> project.asset(l.assetId)?.let { a ->
           if (a.kind == AssetKind.IMAGE) keepImages += a.id else keepVideos += videoKey(s.id, a.id)
@@ -108,6 +124,7 @@ internal class SourceStore(
     videos.keys.filter { it !in keepVideos }.forEach { videos.remove(it)?.release(); videoSpeed.remove(it) }
     stickers.keys.filter { it !in keepVideos }.forEach { stickers.remove(it)?.release() }
     texts.keys.filter { it !in keepTexts }.forEach { texts.remove(it)?.release() }
+    lives.keys.filter { it !in keepLives }.forEach { lives.remove(it)?.release() }
   }
 
   /** True when every video in the scene has decoded its first picture (or failed). */
@@ -159,6 +176,8 @@ internal class SourceStore(
     videos.values.forEach { it.release() }
     stickers.values.forEach { it.release() }
     texts.values.forEach { it.release() }
+    lives.values.forEach { it.release() }
+    lives.clear()
     images.clear()
     videos.clear()
     stickers.clear()
@@ -197,7 +216,7 @@ internal class SceneDrawer(private val painter: Painter, private val sources: So
           val src = sources.text(scene.id, layer) ?: continue
           if (!src.ready) continue
           val pose = Geometry.pose(layer, src.width.toFloat(), src.height.toFloat(), wf, hf, input)
-          drawSource("${scene.id}/${layer.id}", src, layer, pose, input.timeSec)
+          drawSource("${scene.id}/${layer.id}", src, layer, pose, input)
         }
       }
     }
@@ -217,15 +236,24 @@ internal class SceneDrawer(private val painter: Painter, private val sources: So
       painter.drawTexture(tex, false, Gl.IDENTITY, bgPose, layer.effects, input.timeSec, layer.blend, extraBrightness = -0.18f)
     }
     val pose = Geometry.pose(layer, cw, ch, w, h, input)
-    drawSource("${scene.id}/${layer.id}", src, layer, pose, input.timeSec)
+    drawSource("${scene.id}/${layer.id}", src, layer, pose, input, Geometry.edgeExtension(layer, pose, w, h), sources.live(scene.id, layer))
   }
 
-  private fun drawSource(key: String, src: FrameSource, layer: Layer, pose: io.github.rdilipkumar.livewallpapermaker.engine.model.Pose, timeSec: Float) {
-    if (layer.effects.blur > 0.01f) {
-      val tex = blurred(key, src, layer.effects.blur)
-      painter.drawTexture(tex, false, Gl.IDENTITY, pose, layer.effects, timeSec, layer.blend, mask = layer.mask, feather = layer.maskFeather)
+  private fun drawSource(
+    key: String, src: FrameSource, layer: Layer, pose: io.github.rdilipkumar.livewallpapermaker.engine.model.Pose, input: MotionInput,
+    ext: Pair<Float, Float> = 1f to 1f,
+    live: LiveMap? = null,
+  ) {
+    val e = Geometry.reactedEffects(layer, input)
+    // Tilting moves the shadow the other way, like a light hanging above the phone.
+    val follow = e.shadow > 0f && e.shadowFollowsTilt
+    val sx = if (follow) -input.tiltX * 28f * painter.pxScale else 0f
+    val sy = if (follow) -input.tiltY * 28f * painter.pxScale else 0f
+    if (e.blur > 0.01f) {
+      val tex = blurred(key, src, e.blur)
+      painter.drawTexture(tex, false, Gl.IDENTITY, pose, e, input.timeSec, layer.blend, mask = layer.mask, feather = layer.maskFeather, shadowShiftX = sx, shadowShiftY = sy, uvScaleX = ext.first, uvScaleY = ext.second, live = live, liveAreas = layer.live)
     } else {
-      painter.drawTexture(src.texture, src.oes, src.texMatrix, pose, layer.effects, timeSec, layer.blend, mask = layer.mask, feather = layer.maskFeather)
+      painter.drawTexture(src.texture, src.oes, src.texMatrix, pose, e, input.timeSec, layer.blend, mask = layer.mask, feather = layer.maskFeather, shadowShiftX = sx, shadowShiftY = sy, uvScaleX = ext.first, uvScaleY = ext.second, live = live, liveAreas = layer.live)
     }
   }
 

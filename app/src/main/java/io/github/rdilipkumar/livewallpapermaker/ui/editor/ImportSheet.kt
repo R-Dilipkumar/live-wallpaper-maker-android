@@ -50,8 +50,12 @@ import io.github.rdilipkumar.livewallpapermaker.ui.Hint
 import io.github.rdilipkumar.livewallpapermaker.ui.LabeledSlider
 import io.github.rdilipkumar.livewallpapermaker.ui.MainViewModel
 import io.github.rdilipkumar.livewallpapermaker.ui.PendingClip
+import io.github.rdilipkumar.livewallpapermaker.ui.Help
 import io.github.rdilipkumar.livewallpapermaker.ui.SectionTitle
 import io.github.rdilipkumar.livewallpapermaker.ui.SwitchRow
+import io.github.rdilipkumar.livewallpapermaker.ui.lwmSliderColors
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import io.github.rdilipkumar.livewallpapermaker.ui.rememberImageFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -186,10 +190,11 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
         SwitchRow(
           "Keep transparency (animated sticker)", asSticker, { asSticker = it },
           "Floats over other layers. Turn off to make it a full-screen clip with a black background.",
+          help = Help.STICKER,
         )
       }
       if (durationMs > 0 && !asSticker) {
-        SectionTitle("Trim")
+        SectionTitle("Trim", help = Help.TRIM)
         val maxLen = if (loop == LoopStyle.PING_PONG) LoopBaker.PING_PONG_MAX_MS else MediaImporter.MAX_CLIP_MS
         RangeSlider(
           value = start..end,
@@ -204,22 +209,24 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
             end = e.coerceAtMost(durationMs.toFloat())
           },
           valueRange = 0f..durationMs.toFloat(),
+          colors = lwmSliderColors(),
+          modifier = Modifier.semantics { contentDescription = "Trim: start and end of the clip" },
         )
         Text("${secs(start.toLong())} – ${secs(end.toLong())}  (${secs((end - start).toLong())} of ${secs(durationMs)})", style = MaterialTheme.typography.bodySmall)
         Hint("Shorter clips use less storage. Up to ${maxLen / 1000} s.")
       }
 
       if (!asSticker) {
-      SectionTitle("Loop")
+      SectionTitle("Loop", help = Help.LOOP_STYLE)
       ChipRow(LoopStyle.entries, loop, ::loopLabel, { loop = it })
       Hint(loopHint(loop))
       if (loop == LoopStyle.CROSSFADE || loop == LoopStyle.ZOOM_DISSOLVE || loop == LoopStyle.FADE_BLACK) {
-        LabeledSlider("Blend length", window.toFloat(), 200f..2000f, { window = it.toInt() }, format = { "%.1f s".format(it / 1000f) })
+        LabeledSlider("Blend length", window.toFloat(), 200f..2000f, { window = it.toInt() }, format = { "%.1f s".format(it / 1000f) }, help = Help.BLEND_LENGTH)
       }
       if (isGif) {
-        SwitchRow("Smooth between frames", smooth, { smooth = it }, "Softer motion for choppy GIFs (adds slight ghosting)")
+        SwitchRow("Smooth between frames", smooth, { smooth = it }, "Softer motion for choppy GIFs (adds slight ghosting)", help = Help.SMOOTH_FRAMES)
       }
-      SectionTitle("Quality")
+      SectionTitle("Quality", help = Help.QUALITY)
       ChipRow(listOf(720, 1080), quality, { if (it == 720) "720p · smaller" else "1080p · sharper" }, { quality = it })
       }
 

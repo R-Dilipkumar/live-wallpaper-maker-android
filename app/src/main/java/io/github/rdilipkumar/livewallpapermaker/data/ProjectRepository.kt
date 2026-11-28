@@ -90,7 +90,9 @@ class ProjectRepository(root: File) {
       names += a.file
       names += thumbName(a.id)
       a.prep?.sourceFile?.let { names += it }
+      a.edit?.let { names += it.files }
     }
+    for (p in projects + listOfNotNull(active)) for (s in p.scenes) for (l in s.layers) l.live.forEach { names += it.maskFile }
     return names
   }
 
@@ -105,7 +107,10 @@ class ProjectRepository(root: File) {
 
   /** Assets referenced by the project are copied with it; unused ones are dropped. */
   fun pruneUnusedAssets(project: Project): Project {
-    val used = project.scenes.flatMap { s -> s.layers.flatMap { listOfNotNull(it.assetId, it.text?.fontAsset) } }.toSet()
+    val direct = project.scenes.flatMap { s -> s.layers.flatMap { listOfNotNull(it.assetId, it.text?.fontAsset) } }.toSet()
+    // Edited photos keep their untouched original, so they can be edited again.
+    val sources = project.assets.filter { it.id in direct }.mapNotNull { it.edit?.sourceId }
+    val used = direct + sources
     return project.copy(assets = project.assets.filter { it.id in used })
   }
 
@@ -123,12 +128,22 @@ class ProjectRepository(root: File) {
         f.inputStream().use { it.copyTo(zip) }
         zip.closeEntry()
       }
-      for (a in clean.assets) {
-        val f = storage.assetFile(a)
+      val liveFiles = clean.scenes.flatMap { s -> s.layers.flatMap { l -> l.live.map { it.maskFile } } }
+      for (name in liveFiles.distinct()) {
+        val f = File(storage.assetsDir, name)
         if (!f.exists()) continue
-        zip.putNextEntry(ZipEntry("assets/" + a.file))
+        zip.putNextEntry(ZipEntry("assets/$name"))
         f.inputStream().use { it.copyTo(zip) }
         zip.closeEntry()
+      }
+      for (a in clean.assets) {
+        for (name in listOf(a.file) + (a.edit?.files ?: emptyList())) {
+          val f = File(storage.assetsDir, name)
+          if (!f.exists()) continue
+          zip.putNextEntry(ZipEntry("assets/$name"))
+          f.inputStream().use { it.copyTo(zip) }
+          zip.closeEntry()
+        }
       }
     }
   }
@@ -158,12 +173,25 @@ class ProjectRepository(root: File) {
       }
       val p = project ?: throw IOException("Not a Live Wallpaper Maker project")
       val now = System.currentTimeMillis()
-      val imported = p.copy(id = Ids.new("p"), createdAt = now, updatedAt = now, assets = p.assets.filter { SAFE_NAME.matches(it.file) })
+      // Photo-editor files with odd names are dropped (the picture itself still works, it just can't be re-edited).
+      val assets = p.assets.filter { SAFE_NAME.matches(it.file) }.map { a ->
+        if (a.edit != null && a.edit!!.files.any { !SAFE_NAME.matches(it) }) a.copy(edit = null) else a
+      }
+      // Moving areas with odd file names are dropped (the photo still shows, it just doesn't move there).
+      val scenes = p.scenes.map { s -> s.copy(layers = s.layers.map { l -> l.copy(live = l.live.filter { SAFE_NAME.matches(it.maskFile) }) }) }
+      val imported = p.copy(id = Ids.new("p"), createdAt = now, updatedAt = now, assets = assets, scenes = scenes)
       storage.assetsDir.mkdirs()
-      for (a in imported.assets) {
-        val src = File(staging, a.file)
-        val dst = storage.assetFile(a)
+      for (name in imported.scenes.flatMap { s -> s.layers.flatMap { l -> l.live.map { it.maskFile } } }) {
+        val src = File(staging, name)
+        val dst = File(storage.assetsDir, name)
         if (src.exists() && !dst.exists()) src.copyTo(dst)
+      }
+      for (a in imported.assets) {
+        for (name in listOf(a.file) + (a.edit?.files ?: emptyList())) {
+          val src = File(staging, name)
+          val dst = File(storage.assetsDir, name)
+          if (src.exists() && !dst.exists()) src.copyTo(dst)
+        }
       }
       save(imported, touch = false)
       File(staging, "poster.jpg").takeIf { it.exists() }?.copyTo(storage.posterFile(imported.id), overwrite = true)

@@ -16,6 +16,19 @@ void main() {
 }
 """
 
+  /** Media and text layers: like [QUAD_VS], but can draw past the picture (uUvScale > 1) for mirrored edges. */
+  const val LAYER_VS = """#version 300 es
+layout(location = 0) in vec2 aPos;
+uniform mat4 uMvp;
+uniform vec2 uUvScale;
+out vec2 vUv;
+void main() {
+  vec2 p = aPos * uUvScale;
+  vUv = vec2(p.x + 0.5, 0.5 - p.y);
+  gl_Position = uMvp * vec4(p, 0.0, 1.0);
+}
+"""
+
   private const val COMMON = """
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -111,13 +124,49 @@ uniform vec4 uAdjust;    // brightness, contrast, saturation, hue (radians)
 uniform vec4 uTint;      // rgb, amount
 uniform vec4 uFx;        // vignette, grain, pixelate cell (px), chromatic offset (px)
 uniform vec2 uWave;      // amplitude (px), speed
+uniform vec4 uOutline;   // width (px), softness 0..1
+uniform vec4 uOutlineColor;
+uniform vec4 uShadow;    // offset x, y (px), softness (px), strength
+uniform vec4 uShadowColor;
+uniform sampler2D uLiveTex;   // painted moving areas: one per channel (r, g, b, a)
+uniform int uLiveCount;
+uniform vec4 uLive[4];        // kind (1 flow, 2 sway, 3 shimmer, 4 glow, 5 twinkle), angle (rad), speed, amount
+uniform vec4 uLiveAnchor[4];  // sway pivot (uv)
 out vec4 fragColor;
+
+float pick4(vec4 v, int i) { return i == 0 ? v.x : (i == 1 ? v.y : (i == 2 ? v.z : v.w)); }
 
 const mat3 TO_YIQ = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
 const mat3 TO_RGB = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
 
 vec4 tex(vec2 uv) {
-  return texture(uTex, (uTexMatrix * vec4(clamp(uv, 0.0, 1.0), 0.0, 1.0)).xy);
+  // Mirrored past the edges (for "keep size" parallax); unchanged inside 0..1.
+  vec2 m = 1.0 - abs(1.0 - abs(uv));
+  return texture(uTex, (uTexMatrix * vec4(clamp(m, 0.0, 1.0), 0.0, 1.0)).xy);
+}
+
+/** How much of the shape is within the outline width around this point (8 directions, 2 rings). */
+float outlineAlpha(vec2 uv) {
+  vec2 r = vec2(uOutline.x) / uSize;
+  float hard = 0.0;
+  float soft = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float ang = float(i) * 0.7853982 + 0.3926991;
+    vec2 d = vec2(cos(ang), sin(ang));
+    float near = tex(uv + d * r * 0.5).a;
+    float far = tex(uv + d * r).a;
+    hard = max(hard, max(near, far));
+    soft += near * 0.09 + far * 0.035;
+  }
+  return mix(hard, min(1.0, soft * 1.6), uOutline.y);
+}
+
+/** The shape's alpha, moved by the shadow offset and softened. */
+float shadowAlpha(vec2 uv) {
+  vec2 o = uv - uShadow.xy / uSize;
+  vec2 s = vec2(uShadow.z) / uSize;
+  return (tex(o).a * 0.36 + tex(o + vec2(s.x, 0.0)).a * 0.16 + tex(o - vec2(s.x, 0.0)).a * 0.16
+    + tex(o + vec2(0.0, s.y)).a * 0.16 + tex(o - vec2(0.0, s.y)).a * 0.16);
 }
 
 void main() {
@@ -131,6 +180,34 @@ void main() {
     uv.x += sin(uv.y * 16.0 + t * 2.1) * uWave.x / uSize.x;
     uv.y += cos(uv.x * 12.0 + t * 1.7) * uWave.x * 0.6 / uSize.y;
   }
+  // Painted moving areas bend where the picture is read (sway, shimmer) or blend in moving copies (flow).
+  vec4 liveMask = vec4(0.0);
+  vec2 liveOff = vec2(0.0);
+  float glow = 0.0;
+  float twinkle = 0.0;
+  if (uLiveCount > 0) {
+    liveMask = texture(uLiveTex, vec2(clamp(uv.x, 0.0, 1.0), 1.0 - clamp(uv.y, 0.0, 1.0)));
+    for (int i = 0; i < 4; i++) {
+      if (i >= uLiveCount) break;
+      float m = pick4(liveMask, i);
+      if (m < 0.003) continue;
+      vec4 p = uLive[i];
+      int kind = int(p.x + 0.5);
+      float t = uTime * p.z;
+      if (kind == 2) {
+        float a = p.w * 0.09 * sin(t * 2.2);
+        vec2 d = (uv - uLiveAnchor[i].xy) * uSize;
+        vec2 r = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a));
+        liveOff += (r - d) / uSize * m;
+      } else if (kind == 3) {
+        vec2 q = uv * uSize / 38.0;
+        liveOff += vec2(sin(q.y * 1.7 + t * 5.0), cos(q.x * 1.3 + t * 4.3)) * (p.w * 7.0 / uSize) * m;
+      } else if (kind == 4) {
+        glow += m * p.w * (0.5 + 0.5 * sin(t * 2.6));
+      }
+    }
+    uv += liveOff;
+  }
   vec4 c;
   if (uFx.w > 0.0) {
     vec2 o = vec2(uFx.w / uSize.x, 0.0);
@@ -141,9 +218,38 @@ void main() {
   } else {
     c = tex(uv);
   }
+  if (uLiveCount > 0) {
+    for (int i = 0; i < 4; i++) {
+      if (i >= uLiveCount) break;
+      float m = pick4(liveMask, i);
+      vec4 p = uLive[i];
+      if (m < 0.003 || int(p.x + 0.5) != 1) continue;
+      // Flow: two copies sliding along the direction, cross-faded so the loop has no jump.
+      vec2 dir = vec2(cos(p.y), -sin(p.y)) * (12.0 + 70.0 * p.w) / uSize;
+      float ph1 = fract(uTime * p.z * 0.35);
+      float ph2 = fract(uTime * p.z * 0.35 + 0.5);
+      float w1 = 1.0 - abs(1.0 - 2.0 * ph1);
+      vec4 fc = tex(uv - dir * ph1) * w1 + tex(uv - dir * ph2) * (1.0 - w1);
+      c = mix(c, fc, m);
+    }
+    for (int i = 0; i < 4; i++) {
+      if (i >= uLiveCount) break;
+      float m = pick4(liveMask, i);
+      vec4 p = uLive[i];
+      if (m < 0.003 || int(p.x + 0.5) != 5) continue;
+      // Twinkle: bright spots flicker, each at its own pace.
+      float n = hash12(floor(uv * uSize / 5.0));
+      float lum = dot(c.rgb, vec3(0.299, 0.587, 0.114)) / max(c.a, 0.001);
+      float tw = pow(0.5 + 0.5 * sin(uTime * p.z * (1.5 + 4.0 * n) + n * 40.0), 6.0);
+      twinkle += m * p.w * tw * smoothstep(0.35, 0.8, lum);
+    }
+  }
   float a = c.a;
-  if (a < 0.002) discard;
-  vec3 rgb = c.rgb / a;
+  // Outline and shadow look at the shape around this point, so they also draw where the picture is see-through.
+  float ol = uOutline.x > 0.0 ? outlineAlpha(uv) : 0.0;
+  float sh = uShadow.w > 0.0 ? shadowAlpha(uv) * uShadow.w : 0.0;
+  if (a < 0.002 && ol < 0.002 && sh < 0.002) discard;
+  vec3 rgb = a > 0.002 ? c.rgb / a : vec3(0.0);
 
   rgb += uAdjust.x;
   rgb = (rgb - 0.5) * uAdjust.y + 0.5;
@@ -167,10 +273,18 @@ void main() {
   if (uFx.y > 0.0) {
     rgb += (hash12(vUv * uSize + fract(uTime * 7.31) * 517.0) - 0.5) * uFx.y * 0.35;
   }
+  rgb = rgb * (1.0 + glow * 0.7) + twinkle * 0.9;
   rgb = clamp(applyDay(rgb), 0.0, 1.0);
-  float outA = a * uOpacity * maskAlpha(vUv, uSize);
-  if (outA < 0.002) discard;
-  fragColor = vec4(rgb * outA, outA);
+  vec4 col = vec4(rgb * a, a);
+  if (ol > 0.0 || sh > 0.0) {
+    vec4 under = vec4(uShadowColor.rgb, 1.0) * sh;
+    vec4 line = vec4(applyDay(uOutlineColor.rgb), 1.0) * ol * uOutlineColor.a;
+    under = line + under * (1.0 - line.a);
+    col += under * (1.0 - a);
+  }
+  col *= uOpacity * maskAlpha(vUv, uSize);
+  if (col.a < 0.002) discard;
+  fragColor = col;
 }
 """
   }
@@ -313,6 +427,8 @@ uniform float uSizeScale;
 uniform float uWind;
 out float vAlpha;
 out float vSeed;
+out vec2 vDir;
+out float vSpin;
 
 float h(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
 
@@ -351,6 +467,26 @@ void main() {
       r2 + 0.06 * cos(t * (0.12 + 0.2 * r4) + r3 * 6.283)));
     size = 10.0 + 14.0 * r3;
     alpha = pow(0.5 + 0.5 * sin(t * (0.7 + 1.3 * r4) + r1 * 20.0), 3.0);
+  } else if (uKind == 6) {     // shooting stars: wait, then a quick streak
+    float period = 3.5 + 8.0 * r3;
+    float ph = fract(t / period + r4);
+    float k = ph / 0.1;
+    vec2 dir = normalize(vec2(-0.8 + uWind * 0.9, 0.6));
+    p = vec2(r1 * 1.1 + 0.05, r2 * 0.55 - 0.05) + dir * k * 0.5;
+    size = 110.0 + 90.0 * r3;
+    alpha = ph < 0.1 ? sin(k * 3.14159) : 0.0;
+    vDir = dir;
+  } else if (uKind == 7) {     // embers: glowing sparks rising and flickering
+    p.y = 1.0 - fract(r2 + t * (0.05 + 0.09 * r3));
+    p.x = fract(r1 + 0.03 * sin(t * (1.5 + 2.0 * r4) + r1 * 20.0) + uWind * t * 0.01);
+    size = 4.0 + 8.0 * r3;
+    alpha = (0.55 + 0.45 * sin(t * (6.0 + 6.0 * r4) + r1 * 30.0)) * smoothstep(0.0, 0.35, p.y);
+  } else if (uKind == 8) {     // petals: drifting down and turning
+    p.y = fract(r2 + t * (0.03 + 0.04 * r3));
+    p.x = fract(r1 + 0.06 * sin(t * (0.8 + r4) + r1 * 6.283) + uWind * t * 0.03);
+    size = 16.0 + 20.0 * r3;
+    alpha = 0.9 * smoothstep(0.0, 0.04, p.y) * smoothstep(1.0, 0.96, p.y);
+    vSpin = t * (0.8 + 2.0 * r4) + r1 * 6.283;
   } else {                     // bubbles
     p.y = fract(r2 - t * (0.025 + 0.045 * r3));
     p.x = fract(r1 + 0.02 * sin(t * (0.7 + r4) + r1 * 6.283) + uWind * t * 0.01);
@@ -362,19 +498,24 @@ void main() {
   }
   vAlpha = alpha;
   vSeed = r4;
+  if (uKind != 6) vDir = vec2(1.0, 0.0);
+  if (uKind != 8) vSpin = 0.0;
   gl_Position = uMvp * vec4(p - 0.5, 0.0, 1.0);
   gl_PointSize = max(1.0, size * uSizeScale);
 }
 """
 
+  // Uniforms shared with the vertex shader must use its precision (highp), or strict drivers (Mali) refuse to link.
   const val PARTICLE_FS = """#version 300 es
 precision mediump float;
 in float vAlpha;
 in float vSeed;
-uniform int uKind;
+in vec2 vDir;
+in float vSpin;
+uniform highp int uKind;
 uniform vec4 uColor;
 uniform float uOpacity;
-uniform float uWind;
+uniform highp float uWind;
 out vec4 fragColor;
 void main() {
   vec2 pc = gl_PointCoord - 0.5;
@@ -392,6 +533,17 @@ void main() {
   } else if (uKind == 3) {
     a = smoothstep(0.5, 0.0, d);
     a = a * a;
+  } else if (uKind == 6) {
+    // A thin streak along the direction, brightest at the front.
+    float along = dot(pc, vDir);
+    float across = abs(pc.x * vDir.y - pc.y * vDir.x);
+    float head = smoothstep(-0.5, 0.45, along);
+    a = smoothstep(0.03, 0.0, across) * head * head * smoothstep(0.5, 0.42, abs(along));
+  } else if (uKind == 7) {
+    a = exp(-d * d * 30.0);
+  } else if (uKind == 8) {
+    vec2 q = vec2(pc.x * cos(vSpin) - pc.y * sin(vSpin), pc.x * sin(vSpin) + pc.y * cos(vSpin));
+    a = smoothstep(0.43, 0.36, length(q * vec2(1.0, 2.1)));
   } else {
     a = smoothstep(0.5, 0.1, d);
   }

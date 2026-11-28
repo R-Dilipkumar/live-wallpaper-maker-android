@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.Matrix
+import android.util.Log
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Fbo
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Quad
@@ -33,7 +34,21 @@ internal class Target(val fbo: Fbo?, val width: Int, val height: Int) {
 }
 
 private class LayerProgram(oes: Boolean) {
-  val id = Gl.program(Shaders.QUAD_VS, Shaders.layerFs(oes))
+  val id = Gl.program(Shaders.LAYER_VS, Shaders.layerFs(oes))
+  val uvScale = GLES30.glGetUniformLocation(id, "uUvScale")
+  val liveTex = GLES30.glGetUniformLocation(id, "uLiveTex")
+  val liveCount = GLES30.glGetUniformLocation(id, "uLiveCount")
+  val live = GLES30.glGetUniformLocation(id, "uLive")
+  val liveAnchor = GLES30.glGetUniformLocation(id, "uLiveAnchor")
+
+  init {
+    // Samplers of different types (the video's external texture and the moving-areas map) must never share a
+    // texture unit, even unused, or strict GPUs (Mali) refuse to draw. Fix the units once here.
+    GLES30.glUseProgram(id)
+    GLES30.glUniform1i(GLES30.glGetUniformLocation(id, "uTex"), 0)
+    GLES30.glUniform1i(liveTex, 1)
+    GLES30.glUniform1i(liveCount, 0)
+  }
   val mvp = GLES30.glGetUniformLocation(id, "uMvp")
   val tex = GLES30.glGetUniformLocation(id, "uTex")
   val texMatrix = GLES30.glGetUniformLocation(id, "uTexMatrix")
@@ -48,6 +63,10 @@ private class LayerProgram(oes: Boolean) {
   val feather = GLES30.glGetUniformLocation(id, "uFeather")
   val day = GLES30.glGetUniformLocation(id, "uDay")
   val dim = GLES30.glGetUniformLocation(id, "uDim")
+  val outline = GLES30.glGetUniformLocation(id, "uOutline")
+  val outlineColor = GLES30.glGetUniformLocation(id, "uOutlineColor")
+  val shadow = GLES30.glGetUniformLocation(id, "uShadow")
+  val shadowColor = GLES30.glGetUniformLocation(id, "uShadowColor")
 }
 
 /** A tap effect in progress: position in pixels, age 0..1 of its life. */
@@ -55,16 +74,30 @@ internal class TouchFx(val x: Float, val y: Float, val age: Float, val ageSec: F
 
 /** Owns the shader programs and draws single layers, blurs and transitions. Render thread only. */
 internal class Painter {
+  /** Programs the GPU refused, by effect name (empty when everything built). */
+  val unavailable = ArrayList<String>()
   val quad = Quad()
   private val layer2d = LayerProgram(false)
   private val layerOes = LayerProgram(true)
-  private val gradient = Gl.program(Shaders.QUAD_VS, Shaders.GRADIENT_FS)
-  private val particles = Gl.program(Shaders.PARTICLE_VS, Shaders.PARTICLE_FS)
-  private val blur = Gl.program(Shaders.QUAD_VS, Shaders.BLUR_FS)
-  private val transition = Gl.program(Shaders.QUAD_VS, Shaders.TRANSITION_FS)
-  private val ripple = Gl.program(Shaders.QUAD_VS, Shaders.RIPPLE_FS)
-  private val burst = Gl.program(Shaders.BURST_VS, Shaders.BURST_FS)
-  private val glow = Gl.program(Shaders.QUAD_VS, Shaders.GLOW_FS)
+  private val gradient = optional("gradient", Shaders.QUAD_VS, Shaders.GRADIENT_FS)
+  private val particles = optional("particles", Shaders.PARTICLE_VS, Shaders.PARTICLE_FS)
+  private val blur = optional("blur", Shaders.QUAD_VS, Shaders.BLUR_FS)
+  private val transition = optional("transition", Shaders.QUAD_VS, Shaders.TRANSITION_FS)
+  private val ripple = optional("ripple", Shaders.QUAD_VS, Shaders.RIPPLE_FS)
+  private val burst = optional("sparkles", Shaders.BURST_VS, Shaders.BURST_FS)
+  private val glow = optional("glow", Shaders.QUAD_VS, Shaders.GLOW_FS)
+
+  /**
+   * Builds one effect's program. If this GPU refuses it, only that effect is skipped (logged as an error),
+   * instead of the whole wallpaper failing to start. Media layers stay required.
+   */
+  private fun optional(name: String, vs: String, fs: String): Int = try {
+    Gl.program(vs, fs)
+  } catch (e: IllegalStateException) {
+    Log.e(TAG, "The $name effect is unavailable on this GPU", e)
+    unavailable += name
+    0
+  }
 
   /** Colour cast for the time of day (null = none). Applied once per layer, never to finished scenes. */
   var dayTint: io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic.DayTint? = null
@@ -146,6 +179,12 @@ internal class Painter {
     mask: MaskShape = MaskShape.NONE,
     feather: Float = 0.15f,
     applyDay: Boolean = true,
+    shadowShiftX: Float = 0f,
+    shadowShiftY: Float = 0f,
+    uvScaleX: Float = 1f,
+    uvScaleY: Float = 1f,
+    live: LiveMap? = null,
+    liveAreas: List<io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea> = emptyList(),
   ) {
     if (tex == 0 || pose.opacity <= 0.001f) return
     val p = if (oes) layerOes else layer2d
@@ -154,6 +193,7 @@ internal class Painter {
     GLES30.glUniform1f(p.feather, feather)
     setDay(p.day, p.dim, applyDay)
     GLES30.glUniformMatrix4fv(p.mvp, 1, false, matrix ?: poseMatrix(pose), 0)
+    GLES30.glUniform2f(p.uvScale, uvScaleX, uvScaleY)
     GLES30.glUniformMatrix4fv(p.texMatrix, 1, false, texMatrix, 0)
     bindTexture(0, tex, oes)
     GLES30.glUniform1i(p.tex, 0)
@@ -181,8 +221,49 @@ internal class Painter {
       e.chromatic * 14f * pxScale,
     )
     GLES30.glUniform2f(p.wave, e.wave * 34f * pxScale, e.waveSpeed)
+    setOutlineAndShadow(p, e, shadowShiftX, shadowShiftY)
+    setLive(p, live, liveAreas)
     setBlend(blend)
     quad.draw()
+    if (live != null && live.texture != 0) GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+  }
+
+  private val liveParams = FloatArray(16)
+
+  private fun setLive(p: LayerProgram, map: LiveMap?, areas: List<io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea>) {
+    val n = if (map == null || map.texture == 0) 0 else minOf(areas.size, map.count, 4)
+    GLES30.glUniform1i(p.liveCount, n)
+    if (n == 0) return
+    for (i in 0 until n) {
+      val a = areas[i]
+      liveParams[i * 4] = (a.kind.ordinal + 1).toFloat()
+      liveParams[i * 4 + 1] = Math.toRadians(a.angleDeg.toDouble()).toFloat()
+      liveParams[i * 4 + 2] = a.speed.coerceIn(0.05f, 4f)
+      liveParams[i * 4 + 3] = a.amount.coerceIn(0f, 1f)
+    }
+    GLES30.glUniform4fv(p.live, 4, liveParams, 0)
+    GLES30.glUniform4fv(p.liveAnchor, 4, map!!.anchors, 0)
+    GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, map.texture)
+    GLES30.glUniform1i(p.liveTex, 1)
+  }
+
+  /** Outline/glow and shadow sizes are in screen pixels, tuned for a 1080 px wide screen. */
+  private fun setOutlineAndShadow(p: LayerProgram, e: Effects, shiftX: Float, shiftY: Float) {
+    if (e.outline > 0.001f) {
+      GLES30.glUniform4f(p.outline, (2f + e.outline * 38f) * pxScale, e.outlineSoftness, 0f, 0f)
+      val c = e.outlineColor
+      GLES30.glUniform4f(p.outlineColor, Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f, Color.alpha(c) / 255f)
+    } else {
+      GLES30.glUniform4f(p.outline, 0f, 0f, 0f, 0f)
+    }
+    if (e.shadow > 0.001f) {
+      GLES30.glUniform4f(p.shadow, (6f + 10f * e.shadow) * pxScale + shiftX, (16f + 22f * e.shadow) * pxScale + shiftY, (6f + 14f * e.shadow) * pxScale, 0.35f + 0.5f * e.shadow)
+      val c = e.shadowColor
+      GLES30.glUniform4f(p.shadowColor, Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f, 1f)
+    } else {
+      GLES30.glUniform4f(p.shadow, 0f, 0f, 0f, 0f)
+    }
   }
 
   private fun setDay(dayLoc: Int, dimLoc: Int, apply: Boolean) {
@@ -197,7 +278,7 @@ internal class Painter {
   }
 
   fun drawGradient(spec: GradientSpec, pose: Pose, timeSec: Float, blend: BlendMode, mask: MaskShape = MaskShape.NONE, feather: Float = 0.15f) {
-    if (pose.opacity <= 0.001f) return
+    if (pose.opacity <= 0.001f || gradient == 0) return
     val colors = spec.colors.ifEmpty { listOf(Color.BLACK, Color.BLACK) }.take(4)
       .let { if (it.size == 1) it + it else it }
     GLES30.glUseProgram(gradient)
@@ -226,7 +307,7 @@ internal class Painter {
   }
 
   fun drawParticles(spec: ParticleSpec, pose: Pose, timeSec: Float, blend: BlendMode, screenH: Int, wind: Float = spec.wind) {
-    if (pose.opacity <= 0.001f || spec.count <= 0) return
+    if (pose.opacity <= 0.001f || spec.count <= 0 || particles == 0) return
     GLES30.glUseProgram(particles)
     GLES30.glUniformMatrix4fv(loc(particles, "uMvp"), 1, false, poseMatrix(pose), 0)
     GLES30.glUniform1f(loc(particles, "uTime"), timeSec * spec.speed)
@@ -246,6 +327,7 @@ internal class Painter {
     GLES30.glDisable(GLES30.GL_BLEND)
     GLES30.glUseProgram(p.id)
     GLES30.glUniformMatrix4fv(p.mvp, 1, false, fullTarget, 0)
+    GLES30.glUniform2f(p.uvScale, 1f, 1f)
     GLES30.glUniformMatrix4fv(p.texMatrix, 1, false, texMatrix, 0)
     bindTexture(0, tex, oes)
     GLES30.glUniform1i(p.tex, 0)
@@ -256,6 +338,9 @@ internal class Painter {
     GLES30.glUniform4f(p.tint, 0f, 0f, 0f, 0f)
     GLES30.glUniform4f(p.fx, 0f, 0f, 0f, 0f)
     GLES30.glUniform2f(p.wave, 0f, 0f)
+    GLES30.glUniform4f(p.outline, 0f, 0f, 0f, 0f)
+    GLES30.glUniform4f(p.shadow, 0f, 0f, 0f, 0f)
+    GLES30.glUniform1i(p.liveCount, 0)
     GLES30.glUniform1i(p.mask, 0)
     setDay(p.day, p.dim, false)
     quad.draw()
@@ -263,6 +348,7 @@ internal class Painter {
 
   /** Copies the finished scene in [sceneTex] to the current target, bent by water ripples. */
   fun drawRipples(sceneTex: Int, touches: List<TouchFx>, strength: Float) {
+    if (ripple == 0) return copyFull(sceneTex, false, Gl.IDENTITY)
     GLES30.glDisable(GLES30.GL_BLEND)
     GLES30.glUseProgram(ripple)
     GLES30.glUniformMatrix4fv(loc(ripple, "uMvp"), 1, false, fullTarget, 0)
@@ -284,6 +370,7 @@ internal class Painter {
   }
 
   fun drawSparkles(t: TouchFx, color: Int, size: Float) {
+    if (burst == 0) return
     GLES30.glUseProgram(burst)
     GLES30.glUniformMatrix4fv(loc(burst, "uMvp"), 1, false, proj, 0)
     GLES30.glUniform2f(loc(burst, "uOrigin"), t.x, t.y)
@@ -295,6 +382,7 @@ internal class Painter {
   }
 
   fun drawGlow(t: TouchFx, color: Int, size: Float) {
+    if (glow == 0) return
     val r = (0.10f + 0.32f * Geometry.ease(Easing.EASE_OUT, t.age)) * target.width * size
     val pose = Pose(t.x, t.y, r * 2f, r * 2f, 0f, 1f)
     GLES30.glUseProgram(glow)
@@ -318,6 +406,10 @@ internal class Painter {
     val saved = target
     use(Target(fa, w, h))
     copyFull(tex, oes, texMatrix)
+    if (blur == 0) {  // no blur on this GPU: a small copy still gives a soft, scaled-up look
+      use(saved)
+      return fa.texture
+    }
     GLES30.glUseProgram(blur)
     GLES30.glDisable(GLES30.GL_BLEND)
     GLES30.glUniformMatrix4fv(loc(blur, "uMvp"), 1, false, fullTarget, 0)
@@ -342,6 +434,7 @@ internal class Painter {
 
   /** 2D transition between two offscreen scenes, drawn over the whole current target. */
   fun drawTransition(fromTex: Int, toTex: Int, type: Int, progress: Float, dirX: Float, dirY: Float, color: Int) {
+    if (transition == 0) return copyFull(if (progress < 0.5f) fromTex else toTex, false, Gl.IDENTITY)
     GLES30.glDisable(GLES30.GL_BLEND)
     GLES30.glUseProgram(transition)
     GLES30.glUniformMatrix4fv(loc(transition, "uMvp"), 1, false, fullTarget, 0)
@@ -392,6 +485,7 @@ internal class Painter {
   }
 
   companion object {
+    private const val TAG = "LwmPainter"
     private val NEUTRAL = Effects()
   }
 }

@@ -9,7 +9,31 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import io.github.rdilipkumar.livewallpapermaker.ui.lwmSliderColors
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import io.github.rdilipkumar.livewallpapermaker.ui.Help
+import io.github.rdilipkumar.livewallpapermaker.ui.HelpIcon
+import io.github.rdilipkumar.livewallpapermaker.ui.LocalTweak
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +64,6 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -89,6 +112,9 @@ class PreviewSim {
 
   /** null = real battery level. */
   var battery by mutableStateOf<Int?>(null)
+
+  /** Pretend tilt -1..1 (null = the real sensor). */
+  var tilt by mutableStateOf<Float?>(null)
 }
 
 enum class EditorTab(val label: String) { LAYERS("Layers"), EDIT("Edit"), EFFECTS("Effects"), MOTION("Motion"), SCENES("Scenes"), WALLPAPER("Wallpaper") }
@@ -132,6 +158,18 @@ fun EditorScreen(vm: MainViewModel) {
   var pickTarget by remember { mutableStateOf<String?>(null) }
   var fontTarget by remember { mutableStateOf<String?>(null) }
   var exporting by remember { mutableStateOf(false) }
+  var previewFrac by rememberSaveable { mutableFloatStateOf(0.5f) }
+  var fullPreview by rememberSaveable { mutableStateOf(false) }
+  var columnHeight by remember { mutableIntStateOf(1) }
+  var tweak by remember { mutableStateOf<String?>(null) }
+  var lifeTarget by remember { mutableStateOf<String?>(null) }
+  val all by vm.allOptions.collectAsStateWithLifecycle()
+  LaunchedEffect(tweak) {
+    if (tweak != null) {
+      kotlinx.coroutines.delay(1500)
+      tweak = null
+    }
+  }
   val sim = remember { PreviewSim() }
   val pickRequest by vm.pickRequest.collectAsStateWithLifecycle()
 
@@ -148,7 +186,7 @@ fun EditorScreen(vm: MainViewModel) {
     controller.capture()?.let { vm.savePoster(it) }
     vm.closeEditor()
   }
-  BackHandler { close() }
+  BackHandler { if (fullPreview) fullPreview = false else close() }
   LaunchedEffect(shown) { controller.renderer.setProject(shown) }
   LaunchedEffect(scene?.id, playAsWallpaper) {
     if (!playAsWallpaper && scene != null) controller.renderer.showScene(scene.id, animate = false)
@@ -160,6 +198,15 @@ fun EditorScreen(vm: MainViewModel) {
   LaunchedEffect(playAsWallpaper, sim.locked) { controller.renderer.setSimulatedLock(if (playAsWallpaper) sim.locked else null) }
   LaunchedEffect(sim.minute) { controller.renderer.setTimeOverride(sim.minute) }
   LaunchedEffect(sim.battery) { controller.renderer.setBatteryOverride(sim.battery) }
+  val forwardTilt = project.switching.byTilt?.forward == true
+  LaunchedEffect(sim.tilt, forwardTilt) {
+    val t = sim.tilt
+    when {
+      t == null -> controller.renderer.setManualTilt(null, null)
+      forwardTilt -> controller.renderer.setManualTilt(0f, t)
+      else -> controller.renderer.setManualTilt(t, 0f)
+    }
+  }
 
   val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     if (uri != null) vm.onMediaPicked(uri, pickTarget)
@@ -230,7 +277,7 @@ fun EditorScreen(vm: MainViewModel) {
     },
     snackbarHost = { SnackbarHost(snackbar) },
   ) { padding ->
-    Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+    Column(Modifier.fillMaxSize().padding(padding).imePadding().onSizeChanged { columnHeight = it.height }) {
       importJob?.let { job ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
@@ -240,7 +287,10 @@ fun EditorScreen(vm: MainViewModel) {
           IconButton(onClick = { vm.cancelImport() }) { Icon(Icons.Default.Close, "Cancel") }
         }
       }
-      Box(Modifier.fillMaxWidth().weight(0.52f).padding(top = 4.dp), contentAlignment = Alignment.Center) {
+      Box(
+        Modifier.fillMaxWidth().then(if (fullPreview) Modifier.weight(1f) else Modifier.fillMaxHeight(previewFrac)).padding(top = 4.dp),
+        contentAlignment = Alignment.Center,
+      ) {
         PreviewSurface(
           controller = controller,
           project = shown,
@@ -256,40 +306,90 @@ fun EditorScreen(vm: MainViewModel) {
           },
           modifier = Modifier.fillMaxHeight().aspectRatio(aspect).clip(RoundedCornerShape(14.dp)),
         )
+        // What's being changed right now, so slider moves are easy to follow in the preview.
+        tweak?.let { msg ->
+          Text(
+            msg, color = Color.White, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).clip(RoundedCornerShape(50)).background(Color(0xCC101318)).padding(horizontal = 14.dp, vertical = 6.dp),
+          )
+        }
+        Row(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+          if (!fullPreview) {
+            PreviewButton(Icons.Default.UnfoldLess, "Smaller preview") { previewFrac = (previewFrac - 0.12f).coerceAtLeast(MIN_PREVIEW) }
+            PreviewButton(Icons.Default.UnfoldMore, "Bigger preview") { previewFrac = (previewFrac + 0.12f).coerceAtMost(MAX_PREVIEW) }
+          }
+          PreviewButton(if (fullPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, if (fullPreview) "Leave full screen" else "Full screen preview") { fullPreview = !fullPreview }
+        }
+        // Play as wallpaper (timers, intros, time of day) and its test buttons, named in words.
+        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (!playAsWallpaper) {
+            PreviewPill(Icons.Default.SlowMotionVideo, "Play as wallpaper") { playAsWallpaper = true }
+          } else {
+            PreviewPill(Icons.Default.Stop, "Stop", highlighted = true) { playAsWallpaper = false }
+            if (sim.locked) {
+              PreviewPill(Icons.Default.LockOpen, "Unlock") {
+                sim.locked = false
+                controller.renderer.trigger(TriggerEvent.UNLOCK)
+              }
+            } else {
+              PreviewPill(Icons.Default.Lock, "Lock") {
+                sim.locked = true
+                controller.renderer.trigger(TriggerEvent.SCREEN_ON)
+              }
+            }
+            PreviewPill(Icons.Default.TouchApp, "Double-tap") { controller.renderer.trigger(TriggerEvent.DOUBLE_TAP) }
+          }
+        }
+      }
+      if (!fullPreview) {
+        // Drag this bar to make the preview bigger or smaller.
+        Box(
+          Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = "Drag to resize the preview" }.pointerInput(Unit) {
+            detectVerticalDragGestures { change, dy ->
+              change.consume()
+              previewFrac = (previewFrac + dy / columnHeight.coerceAtLeast(1)).coerceIn(MIN_PREVIEW, MAX_PREVIEW)
+            }
+          },
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(Modifier.size(44.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.outline))
+        }
       }
       PreviewControls(
         paused = paused, onPause = { paused = it },
         swipe = swipe, onSwipe = { swipe = it },
         tiltOn = tiltOn, onTilt = { tiltOn = it },
-        playAsWallpaper = playAsWallpaper, onPlayAsWallpaper = { playAsWallpaper = it },
-        locked = sim.locked, onLocked = { lock ->
-          sim.locked = lock
-          if (lock) controller.renderer.trigger(TriggerEvent.SCREEN_ON)
-        },
-        onTrigger = { e ->
-          if (e == TriggerEvent.UNLOCK) sim.locked = false
-          controller.renderer.trigger(e)
-        },
       )
-      ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 8.dp) {
-        EditorTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { tab = t }, text = { Text(t.label) }) }
-      }
-      Column(
-        Modifier.fillMaxWidth().weight(0.48f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-      ) {
-        when (tab) {
-          EditorTab.LAYERS -> LayersPanel(vm, project, scene, layerId, pick, pickDepth, onEdit = { tab = EditorTab.EDIT })
-          EditorTab.EDIT -> EditPanel(vm, project, layer, pick, pickFont)
-          EditorTab.EFFECTS -> EffectsPanel(vm, layer)
-          EditorTab.MOTION -> MotionPanel(vm, layer, controller)
-          EditorTab.SCENES -> ScenesPanel(vm, project, scene, controller, sim, playAsWallpaper)
-          EditorTab.WALLPAPER -> WallpaperPanel(vm, project, sim)
+      if (!fullPreview) {
+        ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 8.dp) {
+          EditorTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { tab = t }, text = { Text(t.label) }) }
+        }
+        CompositionLocalProvider(LocalTweak provides { tweak = it }) {
+          Column(
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+          ) {
+            if (tab != EditorTab.LAYERS) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+              FilterChip(selected = all, onClick = { vm.setAllOptions(!all) }, label = { Text(if (all) "All options" else "Main options") })
+              HelpIcon(Help.ALL_OPTIONS, about = "Main or all options")
+            }
+            when (tab) {
+              EditorTab.LAYERS -> LayersPanel(vm, project, scene, layerId, pick, pickDepth, onEdit = { tab = EditorTab.EDIT }, onLife = { lifeTarget = it })
+              EditorTab.EDIT -> EditPanel(vm, project, layer, pick, pickFont, all)
+              EditorTab.EFFECTS -> EffectsPanel(vm, layer, all)
+              EditorTab.MOTION -> MotionPanel(vm, layer, controller, all)
+              EditorTab.SCENES -> ScenesPanel(vm, project, scene, controller, sim, playAsWallpaper, all, onPlay = { playAsWallpaper = true })
+              EditorTab.WALLPAPER -> WallpaperPanel(vm, project, sim, all)
+            }
+          }
         }
       }
     }
   }
 
   pending?.let { ImportSheet(vm, it) }
+  lifeTarget?.let { id ->
+    project.scenes.flatMap { it.layers }.firstOrNull { it.id == id }?.let { l -> BringToLifeSheet(vm, l) { lifeTarget = null } }
+  }
   if (exporting) ExportSheet(vm, project, scene, onDismiss = { exporting = false })
 
   if (renaming) {
@@ -309,38 +409,59 @@ fun EditorScreen(vm: MainViewModel) {
   }
 }
 
+private const val MIN_PREVIEW = 0.2f
+private const val MAX_PREVIEW = 0.85f
+
+@Composable
+private fun PreviewButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+  IconButton(onClick = onClick, modifier = Modifier.size(36.dp).padding(2.dp).clip(RoundedCornerShape(50)).background(Color(0x88000000))) {
+    Icon(icon, label, tint = Color.White, modifier = Modifier.size(20.dp))
+  }
+}
+
+/** A dark pill with an icon and a word, drawn over the preview. */
+@Composable
+private fun PreviewPill(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, highlighted: Boolean = false, onClick: () -> Unit) {
+  val fg = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.White
+  Row(
+    Modifier
+      .heightIn(min = 40.dp)
+      .clip(RoundedCornerShape(50))
+      .background(if (highlighted) MaterialTheme.colorScheme.primary else Color(0xCC101318))
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+    Spacer(Modifier.width(6.dp))
+    Text(label, color = fg, style = MaterialTheme.typography.labelLarge)
+  }
+}
+
 @Composable
 private fun PreviewControls(
   paused: Boolean, onPause: (Boolean) -> Unit,
   swipe: Float, onSwipe: (Float) -> Unit,
   tiltOn: Boolean, onTilt: (Boolean) -> Unit,
-  playAsWallpaper: Boolean, onPlayAsWallpaper: (Boolean) -> Unit,
-  locked: Boolean, onLocked: (Boolean) -> Unit,
-  onTrigger: (TriggerEvent) -> Unit,
 ) {
   Row(
     Modifier.fillMaxWidth().padding(horizontal = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(2.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     IconButton(onClick = { onPause(!paused) }) {
       Icon(if (paused) Icons.Default.PlayArrow else Icons.Default.Pause, if (paused) "Play" else "Pause")
     }
-    Slider(value = swipe, onValueChange = onSwipe, modifier = Modifier.weight(1f))
-    FilledIconToggleButton(checked = tiltOn, onCheckedChange = onTilt) {
-      Icon(Icons.Default.ScreenRotation, "Use phone tilt", modifier = Modifier.size(20.dp))
-    }
-    FilledIconToggleButton(checked = playAsWallpaper, onCheckedChange = onPlayAsWallpaper) {
-      Icon(Icons.Default.SlowMotionVideo, "Play as wallpaper (timers, intros, time of day)", modifier = Modifier.size(20.dp))
-    }
-    if (playAsWallpaper) {
-      if (locked) {
-        IconButton(onClick = { onTrigger(TriggerEvent.UNLOCK) }) { Icon(Icons.Default.LockOpen, "Simulate unlock") }
-      } else {
-        IconButton(onClick = { onLocked(true) }) { Icon(Icons.Default.Lock, "Show the lock screen") }
-      }
-      IconButton(onClick = { onTrigger(TriggerEvent.DOUBLE_TAP) }) { Icon(Icons.Default.TouchApp, "Simulate double-tap") }
-    }
+    Text("Swipe", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Slider(
+      value = swipe, onValueChange = onSwipe, colors = lwmSliderColors(),
+      modifier = Modifier.weight(1f).semantics { contentDescription = "Swipe between home screen pages" },
+    )
+    FilterChip(
+      selected = tiltOn, onClick = { onTilt(!tiltOn) },
+      label = { Text("Tilt") },
+      leadingIcon = { Icon(Icons.Default.ScreenRotation, null, modifier = Modifier.size(18.dp)) },
+    )
   }
 }
 

@@ -27,7 +27,11 @@ class MainActivity : ComponentActivity() {
           val screen by vm.screen.collectAsStateWithLifecycle()
           when (val s = screen) {
             Screen.Home -> HomeScreen(vm)
-            is Screen.Editor -> EditorScreen(vm)
+            is Screen.Editor -> {
+              val photo by vm.photoSession.collectAsStateWithLifecycle()
+              val editing = photo
+              if (editing != null) io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditorScreen(vm, editing) else EditorScreen(vm)
+            }
           }
         }
       }

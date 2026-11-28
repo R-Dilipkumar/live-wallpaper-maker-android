@@ -37,7 +37,30 @@ data class Asset(
   val prep: VideoPrep? = null,
   /** For STICKER assets: how the frames are laid out in the sheet image. */
   val sticker: StickerInfo? = null,
+  /** For IMAGE assets made in the photo editor: how to rebuild it, so it can be edited again. */
+  val edit: PhotoEdit? = null,
 )
+
+/**
+ * A photo-editor result is [sourceId] (the untouched photo) with these changes, in this order:
+ * pixel changes ([pixelsFile], e.g. filled-in areas), then transparency ([maskFile], white = visible),
+ * then turning ([rotation], [flipH]) and cropping (fractions of the turned picture).
+ * Files live next to the assets; a null file means "no change".
+ */
+@Serializable
+data class PhotoEdit(
+  val sourceId: String,
+  val pixelsFile: String? = null,
+  val maskFile: String? = null,
+  val rotation: Int = 0,
+  val flipH: Boolean = false,
+  val cropLeft: Float = 0f,
+  val cropTop: Float = 0f,
+  val cropRight: Float = 1f,
+  val cropBottom: Float = 1f,
+) {
+  val files: List<String> get() = listOfNotNull(pixelsFile, maskFile)
+}
 
 /** VIDEO = loop-ready MP4, IMAGE = photo/PNG, STICKER = transparent animation sheet (PNG), FONT = TTF/OTF for text. */
 @Serializable
@@ -123,7 +146,65 @@ data class Layer(
   val mask: MaskShape = MaskShape.NONE,
   /** How soft the mask edge is, 0..1. */
   val maskFeather: Float = 0.15f,
+  /** What a full-screen picture does when parallax moves it: zoom in to hide its edges, or keep its size. */
+  val edges: EdgeMode = EdgeMode.ZOOM,
+  /** Sandbox rules: "when the phone tilts / pages swipe / time passes, change this". */
+  val reactions: List<Reaction> = emptyList(),
+  /** Painted parts of a photo that move by themselves (at most [LiveArea.MAX] per layer). */
+  val live: List<LiveArea> = emptyList(),
 )
+
+/**
+ * How a painted part of a still picture moves.
+ * FLOW: streams in one direction (aura, smoke, water, clouds). SWAY: swings around its top (chimes, leaves).
+ * SHIMMER: wavers like heat haze. GLOW: pulses brighter. TWINKLE: its bright spots sparkle (stars).
+ */
+@Serializable
+enum class LiveKind { FLOW, SWAY, SHIMMER, GLOW, TWINKLE }
+
+/** A painted area of a photo layer that moves. [maskFile] is a mask in the asset folder, shaped like the picture. */
+@Serializable
+data class LiveArea(
+  val kind: LiveKind = LiveKind.FLOW,
+  val maskFile: String,
+  /** Flow direction on screen, degrees: 0 = right, 90 = down, 180 = left, 270 = up. */
+  val angleDeg: Float = 270f,
+  /** 0.1..3 */
+  val speed: Float = 1f,
+  /** 0..1 */
+  val amount: Float = 0.5f,
+) {
+  companion object {
+    const val MAX = 4
+  }
+}
+
+/** What a reaction listens to. Tilts are -1..1 (left/back .. right/forward), swipe 0..1 (first .. last page), time of day 0..24 h. */
+@Serializable
+enum class ReactInput { TILT_SIDE, TILT_FORWARD, SWIPE, TIME_OF_DAY }
+
+/**
+ * What a reaction changes. OPACITY, SIZE and SATURATION multiply; TURN (degrees), MOVE_X / MOVE_Y (share of the
+ * screen), BLUR, BRIGHTNESS and HUE (degrees) add to the layer's own value.
+ */
+@Serializable
+enum class ReactOutput { OPACITY, SIZE, TURN, MOVE_X, MOVE_Y, BLUR, BRIGHTNESS, HUE, SATURATION }
+
+/** "As [input] goes from [inFrom] to [inTo], [output] goes from [outFrom] to [outTo]." Past either end it holds that end's value. */
+@Serializable
+data class Reaction(
+  val input: ReactInput = ReactInput.TILT_SIDE,
+  val output: ReactOutput = ReactOutput.OPACITY,
+  val inFrom: Float = 0f,
+  val inTo: Float = 1f,
+  val outFrom: Float = 0f,
+  val outTo: Float = 1f,
+  val easing: Easing = Easing.EASE_IN_OUT,
+)
+
+/** ZOOM: grows the layer so moving never shows an edge. MIRROR: keeps the true size and mirrors the picture past its edges. */
+@Serializable
+enum class EdgeMode { ZOOM, MIRROR }
 
 @Serializable
 enum class MaskShape { NONE, CIRCLE, ROUNDED, HEART, STAR, SOFT_EDGES, FADE_TOP, FADE_BOTTOM }
@@ -160,6 +241,16 @@ data class Effects(
   val chromatic: Float = 0f, // 0..1
   val wave: Float = 0f, // 0..1
   val waveSpeed: Float = 1f, // 0..4
+  /** A line or glow around the visible shape of see-through pictures (cut-outs, stickers, text). 0..1 */
+  val outline: Float = 0f,
+  /** 0 = crisp sticker border, 1 = soft glow. */
+  val outlineSoftness: Float = 0f,
+  val outlineColor: Int = 0xFFFFFFFF.toInt(),
+  /** A soft shadow under the shape. 0..1 */
+  val shadow: Float = 0f,
+  val shadowColor: Int = 0xFF000000.toInt(),
+  /** The shadow slides opposite to the tilt, as if a light hangs above the phone. */
+  val shadowFollowsTilt: Boolean = true,
 ) {
   val isTimeBased: Boolean get() = grain > 0f || wave > 0f
 }
@@ -212,7 +303,7 @@ data class GradientSpec(
 )
 
 @Serializable
-enum class ParticleKind { SNOW, RAIN, BOKEH, STARS, FIREFLIES, BUBBLES }
+enum class ParticleKind { SNOW, RAIN, BOKEH, STARS, FIREFLIES, BUBBLES, SHOOTING_STARS, EMBERS, PETALS }
 
 @Serializable
 data class ParticleSpec(
@@ -272,6 +363,25 @@ data class SceneSwitching(
   val onUnlock: Boolean = false,
   val onDoubleTap: Boolean = false,
   val shuffle: Boolean = false,
+  /** Tilt the phone to move through the scenes (replaces the other switching while it's on). */
+  val byTilt: TiltSwitch? = null,
+)
+
+/**
+ * Tilt to change the wallpaper, like a hologram card. One way: upright shows the first scene and the further you
+ * tilt (either way) the later the scene. Both ways: full left is the first scene, full right the last.
+ */
+@Serializable
+data class TiltSwitch(
+  val bothWays: Boolean = false,
+  /** How far to tilt to reach the last scene, in degrees. */
+  val angleDeg: Float = 30f,
+  /** 0 = switch at once, 1 = blend smoothly all the way between scenes. */
+  val softness: Float = 0.35f,
+  /** How one scene turns into the next while tilting (crossfade, wipe, dissolve, slide, ...). */
+  val look: TransitionType = TransitionType.CROSSFADE,
+  /** Tilt forward / back instead of sideways. */
+  val forward: Boolean = false,
 )
 
 @Serializable
@@ -287,7 +397,17 @@ data class PlaybackSettings(
   val dayCycle: Float = 0f,
   /** What happens when you tap an empty spot on the home screen. */
   val touch: TouchEffect = TouchEffect(),
+  /** Battery against smoothness for the running wallpaper. */
+  val energy: Energy = Energy.BALANCED,
 )
+
+/**
+ * SAVER: at most 24 fps, tilt read less often, pictures loaded at screen size, and animations rest when the
+ * phone has been still for a while (any tilt, touch, swipe or unlock wakes them). BALANCED: the fps setting, 60 fps
+ * while you tilt or swipe. SMOOTH: 60 fps for everything.
+ */
+@Serializable
+enum class Energy { SAVER, BALANCED, SMOOTH }
 
 @Serializable
 enum class TouchKind { NONE, RIPPLE, SPARKLES, GLOW }

@@ -110,13 +110,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
   }
 
+  /** Show every setting (true) or only the main ones (false, the default). Remembered between launches. */
+  private val uiPrefs = app.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
+  val allOptions = MutableStateFlow(uiPrefs.getBoolean("allOptions", false))
+
+  fun setAllOptions(v: Boolean) {
+    allOptions.value = v
+    uiPrefs.edit().putBoolean("allOptions", v).apply()
+  }
+
   // ---------------- Home ----------------
 
+  /**
+   * A wallpaper just made from a template and not changed yet. It isn't saved until it's edited or applied,
+   * so opening a template and going back doesn't leave a copy behind.
+   */
+  private var untouchedNewId: String? = null
+
   fun createFromTemplate(t: Template) {
-    viewModelScope.launch(Dispatchers.IO) {
-      val p = repo.create(t)
+    viewModelScope.launch(Dispatchers.Default) {
+      val now = System.currentTimeMillis()
+      val p = t.build().copy(createdAt = now, updatedAt = now)
       withContext(Dispatchers.Main) {
         open(p)
+        untouchedNewId = p.id
         // The 3D photo template starts by asking for the photo.
         if (t.id == Templates.DEPTH_PHOTO_ID) pickRequest.value = PickRequest(PickKind.DEPTH_PHOTO, null)
       }
@@ -133,6 +150,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   private fun open(p: Project) {
+    untouchedNewId = null
     undoStack.clear()
     redoStack.clear()
     updateUndoFlags()
@@ -148,8 +166,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     importRunner?.cancel()
     pendingClip.value = null
     if (p != null) {
+      val untouched = p.id == untouchedNewId
+      untouchedNewId = null
       viewModelScope.launch(Dispatchers.IO) {
-        repo.save(repo.pruneUnusedAssets(p))
+        // Never changed: drop it instead of keeping an unused copy of the template.
+        if (untouched) repo.delete(p.id) else repo.save(repo.pruneUnusedAssets(p))
         refresh()
       }
     }
@@ -230,6 +251,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     lastEditKey = key
     lastEditAt = now
+    untouchedNewId = null
     _project.value = updated
     updateUndoFlags()
     scheduleSave()
@@ -289,6 +311,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   fun updateSwitching(key: String, f: (SceneSwitching) -> SceneSwitching) = edit("switch/$key") { it.copy(switching = f(it.switching)) }
 
   fun updateSettings(key: String, f: (PlaybackSettings) -> PlaybackSettings) = edit("settings/$key") { it.copy(settings = f(it.settings)) }
+
+  /** Adds [layer] just above the layer [targetId] (in that layer's scene). */
+  fun addLayerAbove(targetId: String, layer: Layer) {
+    val scene = _project.value?.scenes?.firstOrNull { s -> s.layers.any { it.id == targetId } } ?: return addLayer(layer)
+    updateScene(scene.id, null) { s ->
+      val i = s.layers.indexOfFirst { it.id == targetId }
+      s.copy(layers = s.layers.toMutableList().apply { add(i + 1, layer) })
+    }
+    selectedLayerId.value = layer.id
+  }
 
   fun addLayer(layer: Layer) {
     val scene = currentScene ?: return
@@ -388,7 +420,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       try {
         val photo = depthMaker.make(uri, label) { status, p -> _importJob.value = ImportJob(status, p) }
         val layers = DepthPhotoMaker.layers(photo, withClock)
-        edit(null) { it.copy(assets = it.assets + photo.background + photo.subject) }
+        edit(null) { it.copy(assets = it.assets + photo.background + photo.subject + photo.original) }
         updateScene(scene.id, null) { it.copy(layers = it.layers + layers) }
         selectedLayerId.value = layers.last().id
         say("3D photo ready. Tilt your phone or move the slider to see the depth.")
@@ -503,10 +535,145 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         assetId = asset.id,
         fit = fit ?: Fit.COVER,
         transform = Transform(scale = scale ?: 1f),
+        edges = io.github.rdilipkumar.livewallpapermaker.engine.model.EdgeMode.MIRROR,
       )
       edit(null) { it.copy(assets = it.assets + asset) }
       addLayer(layer)
     }
+  }
+
+  // ---------------- Photo editor ----------------
+
+  /** The photo being edited; while set, the photo editor shows instead of the main editor. */
+  val photoSession = MutableStateFlow<io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditSession?>(null)
+  val photoSaving = MutableStateFlow(false)
+
+  /** With [autoSplit] ("Make 3D"), the editor splits the photo into layers as soon as it opens. */
+  fun openPhotoEditor(layerId: String, autoSplit: Boolean = false) {
+    val p = _project.value ?: return
+    runImport("the photo editor") {
+      photoSession.value = io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditSession.open(
+        p, layerId, repo.storage.assetsDir, getApplication<Application>().cacheDir,
+      ).also { it.startWithAutoSplit = autoSplit }
+    }
+  }
+
+  /** Opens the photo editor to paint the part of [layerId]'s photo that should move like [kind]. */
+  fun paintLiveArea(layerId: String, kind: io.github.rdilipkumar.livewallpapermaker.engine.model.LiveKind, replaceIndex: Int? = null) {
+    val p = _project.value ?: return
+    runImport("the photo editor") {
+      photoSession.value = io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditSession.open(
+        p, layerId, repo.storage.assetsDir, getApplication<Application>().cacheDir,
+      ).also { it.startPainting(kind, replaceIndex) }
+    }
+  }
+
+  /** Saves the painted part as a moving area of the layer. */
+  private fun finishLiveArea(s: io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditSession) {
+    val kind = s.areaMode ?: return
+    if (s.selectionEmpty) {
+      say("Paint the part that should move first")
+      return
+    }
+    photoSaving.value = true
+    viewModelScope.launch {
+      try {
+        val name = withContext(Dispatchers.Default) { s.writeAreaMask(repo.storage.assetsDir) }
+        val area = io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea(
+          kind = kind, maskFile = name,
+          angleDeg = 270f,
+          speed = if (kind == io.github.rdilipkumar.livewallpapermaker.engine.model.LiveKind.TWINKLE) 1.5f else 1f,
+          amount = if (kind == io.github.rdilipkumar.livewallpapermaker.engine.model.LiveKind.FLOW) 0.45f else 0.5f,
+        )
+        val replace = s.areaReplace
+        updateLayer(s.layerId, null) { l ->
+          val live = if (replace != null && replace in l.live.indices) l.live.toMutableList().also { it[replace] = area.copy(angleDeg = it[replace].angleDeg, speed = it[replace].speed, amount = it[replace].amount) }
+          else (l.live + area).take(io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea.MAX)
+          l.copy(live = live)
+        }
+        selectedLayerId.value = s.layerId
+        photoSession.value = null
+        s.cleanup()
+        say("It moves now. Change its speed and strength in the Motion tab.")
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        say("Couldn't save that part: ${e.message}")
+      } finally {
+        photoSaving.value = false
+      }
+    }
+  }
+
+  /** Leaves the photo editor; with [save], writes the new pictures and adds the new layers. */
+  fun closePhotoEditor(save: Boolean) {
+    val s = photoSession.value ?: return
+    if (save && s.areaMode != null) return finishLiveArea(s)
+    if (!save) {
+      photoSession.value = null
+      s.cleanup()
+      return
+    }
+    photoSaving.value = true
+    viewModelScope.launch {
+      try {
+        val (main, parts) = s.build(repo.storage.assetsDir)
+        withContext(Dispatchers.IO) {
+          main?.let { importer.writeThumb(it.asset.id, it.bitmap); it.bitmap.recycle() }
+          parts.forEach { (_, b) -> importer.writeThumb(b.asset.id, b.bitmap); b.bitmap.recycle() }
+        }
+        applyPhotoEdit(s, main?.asset, parts.map { (part, b) -> part.name to b.asset })
+        photoSession.value = null
+        s.cleanup()
+        say(if (parts.isEmpty()) "Photo updated" else "Added ${parts.size} new layer${if (parts.size == 1) "" else "s"}. Tilt or swipe the preview to see the depth.")
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        say("Couldn't save the photo: ${e.message}")
+      } finally {
+        photoSaving.value = false
+      }
+    }
+  }
+
+  /** Puts the edited picture into its layer and adds the new part layers above it, back to front. */
+  private fun applyPhotoEdit(s: io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditSession, main: Asset?, parts: List<Pair<String, Asset>>) {
+    val p = _project.value ?: return
+    val old = p.scenes.flatMap { it.layers }.firstOrNull { it.id == s.layerId } ?: return
+    var layer = old.copy(assetId = main?.id ?: old.assetId)
+    layer = when (s.background) {
+      io.github.rdilipkumar.livewallpapermaker.ui.photo.BackgroundChoice.KEEP -> layer
+      io.github.rdilipkumar.livewallpapermaker.ui.photo.BackgroundChoice.BLUR -> layer.copy(effects = layer.effects.copy(blur = maxOf(layer.effects.blur, 0.35f)))
+      io.github.rdilipkumar.livewallpapermaker.ui.photo.BackgroundChoice.DIM -> layer.copy(effects = layer.effects.copy(brightness = minOf(layer.effects.brightness, -0.25f)))
+      io.github.rdilipkumar.livewallpapermaker.ui.photo.BackgroundChoice.HIDE -> layer.copy(visible = false)
+    }
+    val m = old.motion
+    val newLayers = parts.mapIndexed { i, (name, asset) ->
+      val rank = i + 1
+      val motion = if (s.autoDepth) m.copy(
+        tiltDepth = (m.tiltDepth + 0.03f * rank).coerceIn(-0.2f, 0.2f),
+        swipeDepth = (m.swipeDepth + 0.025f * rank).coerceIn(-0.3f, 0.3f),
+      ) else m
+      val base = Layer(
+        id = Ids.new("l"), name = name.ifBlank { "Part" }, assetId = asset.id, fit = old.fit, transform = old.transform,
+        effects = old.effects.copy(blur = 0f, vignette = 0f), motion = motion, mask = old.mask, maskFeather = old.maskFeather,
+        edges = old.edges,
+      )
+      // Deeper layers grow a little to hide their edges; shrink them back so everything lines up at rest.
+      val scale = old.transform.scale * io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry.overscan(old) /
+        io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry.overscan(base)
+      base.copy(transform = old.transform.copy(scale = scale))
+    }
+    edit(null) { q ->
+      q.copy(
+        assets = q.assets + listOfNotNull(main) + parts.map { it.second },
+        scenes = q.scenes.map { sc ->
+          val i = sc.layers.indexOfFirst { it.id == old.id }
+          if (i < 0) sc else sc.copy(layers = sc.layers.toMutableList().apply { set(i, layer); addAll(i + 1, newLayers) })
+        },
+      )
+    }
+    selectedLayerId.value = newLayers.lastOrNull()?.id ?: layer.id
   }
 
   // ---------------- Export ----------------
@@ -578,6 +745,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   /** Saves and hands the project to the wallpaper. */
   suspend fun apply(poster: Bitmap?): Project? {
     val p = _project.value ?: return null
+    untouchedNewId = null
     return withContext(Dispatchers.IO) {
       val clean = repo.pruneUnusedAssets(p)
       if (poster != null) runCatching { repo.savePoster(clean.id, poster) }
@@ -589,6 +757,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
   fun savePoster(poster: Bitmap) {
     val id = _project.value?.id ?: return
+    if (id == untouchedNewId) return
     viewModelScope.launch(Dispatchers.IO) { runCatching { repo.savePoster(id, poster) } }
   }
 }

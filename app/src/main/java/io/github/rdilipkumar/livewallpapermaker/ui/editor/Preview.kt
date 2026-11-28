@@ -120,9 +120,18 @@ fun PreviewSurface(
     val w = size.width.toFloat()
     val h = size.height.toFloat()
     val (cw, ch) = contentSize(context, layer, latestProject, w, h, controller.storage)
-    return Geometry.pose(layer, cw, ch, w, h, MotionInput(swipe = latestSwipe))
+    // The renderer's latest tilt, time and swipe, so the box sits where the layer is actually drawn.
+    return Geometry.pose(layer, cw, ch, w, h, controller.renderer.lastMotion.copy(swipe = latestSwipe))
   }
 
+  // Redraws the selection box every frame while a layer is selected, so it follows tilt and animation.
+  val frameTick = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+  androidx.compose.runtime.LaunchedEffect(Unit) {
+    while (true) {
+      androidx.compose.runtime.withFrameNanos { }
+      if (latestSelected != null && !latestPlay) frameTick.intValue++
+    }
+  }
   Box(modifier.onSizeChanged { size = it }) {
     AndroidView(
       factory = { ctx ->
@@ -180,7 +189,6 @@ fun PreviewSurface(
           var raw = Transform()
           var lastAt = 0L
           detectTransformGestures { _, pan, zoom, rotation ->
-            if (latestPlay) return@detectTransformGestures
             val id = latestSelected ?: return@detectTransformGestures
             val layer = latestScene?.layers?.firstOrNull { it.id == id } ?: return@detectTransformGestures
             if (size.width == 0) return@detectTransformGestures
@@ -207,6 +215,7 @@ fun PreviewSurface(
           }
         },
     ) {
+      if (frameTick.intValue < 0) return@Canvas
       val s = latestScene ?: return@Canvas
       // While playing as the wallpaper the preview may show another scene; no editing marks then.
       if (latestPlay) return@Canvas

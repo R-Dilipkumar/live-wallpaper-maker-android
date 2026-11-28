@@ -1,5 +1,6 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.model
 
+import kotlin.math.floor
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -110,7 +111,7 @@ object SceneLogic {
 
   fun layerIsAnimated(layer: Layer, project: Project): Boolean {
     if (!layer.visible) return false
-    if (layer.motion.isTimeBased || layer.effects.isTimeBased) return true
+    if (layer.motion.isTimeBased || layer.effects.isTimeBased || layer.live.isNotEmpty()) return true
     return when (layer.type) {
       LayerType.MEDIA -> project.asset(layer.assetId)?.let { a ->
         a.kind == AssetKind.VIDEO || (a.kind == AssetKind.STICKER && (a.sticker?.delays?.size ?: 0) > 1)
@@ -125,7 +126,32 @@ object SceneLogic {
   fun sceneIsAnimated(scene: Scene, project: Project): Boolean = scene.layers.any { layerIsAnimated(it, project) }
 
   fun sceneUsesTilt(scene: Scene): Boolean =
-    scene.layers.any { it.visible && (it.motion.tiltDepth != 0f || it.particles?.followTilt == true) }
+    scene.layers.any {
+      it.visible && (it.motion.tiltDepth != 0f || it.particles?.followTilt == true || (it.effects.shadow > 0f && it.effects.shadowFollowsTilt) ||
+        it.reactions.any { r -> r.input == ReactInput.TILT_SIDE || r.input == ReactInput.TILT_FORWARD })
+    }
+
+  /** Scenes with time-of-day reactions need a redraw every minute. */
+  fun sceneUsesClock(scene: Scene): Boolean = scene.layers.any { l -> l.visible && l.reactions.any { it.input == ReactInput.TIME_OF_DAY } }
+
+  /** The scenes "tilt to switch" moves through, in order (intros don't take part). */
+  fun tiltScenes(p: Project, c: Conditions): List<Scene> = eligibleScenes(p, c).filter { !it.isIntro && hasContent(it, p) }
+
+  /**
+   * For a tilt of [angleDeg]: the first of the two scenes to show (index into [count] scenes) and how far towards
+   * the next one, 0..1, with the switch softened by [TiltSwitch.softness].
+   */
+  fun tiltPosition(t: TiltSwitch, count: Int, angleDeg: Float): Pair<Int, Float> {
+    if (count <= 1) return 0 to 0f
+    val a = t.angleDeg.coerceAtLeast(5f)
+    val u = if (t.bothWays) (angleDeg / a + 1f) / 2f else abs(angleDeg) / a
+    val pos = u.coerceIn(0f, 1f) * (count - 1)
+    val i = floor(pos).toInt().coerceIn(0, count - 2)
+    val f = pos - i
+    val s = t.softness.coerceIn(0.02f, 1f)
+    val k = ((f - (0.5f - s / 2f)) / s).coerceIn(0f, 1f)
+    return i to k * k * (3f - 2f * k)
+  }
 
   fun projectUsesTilt(project: Project): Boolean = project.scenes.any { sceneUsesTilt(it) }
 

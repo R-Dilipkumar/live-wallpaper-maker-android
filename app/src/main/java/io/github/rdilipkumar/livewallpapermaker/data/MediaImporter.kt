@@ -243,7 +243,7 @@ class MediaImporter(private val context: Context, private val repo: ProjectRepos
 
   fun thumbFile(assetId: String): File = File(storage.assetsDir, ProjectRepository.thumbName(assetId))
 
-  private fun writeThumb(id: String, bmp: Bitmap) {
+  fun writeThumb(id: String, bmp: Bitmap) {
     val s = 240f / max(bmp.width, bmp.height)
     val w = max(1, (bmp.width * s).roundToInt())
     val h = max(1, (bmp.height * s).roundToInt())

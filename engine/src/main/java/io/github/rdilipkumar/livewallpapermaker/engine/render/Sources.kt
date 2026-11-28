@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.opengl.GLES30
@@ -161,7 +162,9 @@ internal class VideoSource(
           ?: runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE).roundToInt() }.getOrDefault(30)
         if (fps in 1..240) frameDur = 1_000_000L / fps
       }
-      val c = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+      // A decoder that supports this size (the default one may not, e.g. MediaTek's below 64x64).
+      val name = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format) }.getOrNull()
+      val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
       c.configure(format, surface, null, 0)
       c.start()
       extractor = ex
@@ -559,5 +562,56 @@ object TextRenderer {
     }
     layout.draw(canvas)
     return bmp
+  }
+}
+
+/**
+ * The painted moving areas of one layer, packed into one small texture (one area per colour channel),
+ * plus each area's sway pivot (top middle of the area, in texture coordinates with v up).
+ */
+internal class LiveMap(dir: File, val areas: List<io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea>) {
+  val signature: String = areas.joinToString("|") { it.maskFile }
+  var texture = 0; private set
+  var count = 0; private set
+  val anchors = FloatArray(16)
+
+  init {
+    try {
+      val masks = areas.take(4).mapNotNull { a ->
+        runCatching { io.github.rdilipkumar.livewallpapermaker.engine.creator.MaskFile.read(File(dir, a.maskFile)) }.getOrNull()
+      }
+      if (masks.isNotEmpty()) {
+        val (w0, h0, _) = masks[0]
+        // Masks are smooth shapes: a small texture is plenty and costs little memory.
+        val s = min(1f, MAX_SIDE.toFloat() / max(w0, h0))
+        val tw = max(1, (w0 * s).roundToInt())
+        val th = max(1, (h0 * s).roundToInt())
+        val buf = java.nio.ByteBuffer.allocateDirect(tw * th * 4)
+        val small = masks.map { (w, h, m) -> io.github.rdilipkumar.livewallpapermaker.engine.creator.Resample.mask(m, w, h, tw, th) }
+        for (i in 0 until tw * th) for (c in 0 until 4) buf.put(if (c < small.size) small[c][i] else 0)
+        buf.rewind()
+        small.forEachIndexed { k, m ->
+          val b = io.github.rdilipkumar.livewallpapermaker.engine.creator.MaskOps.bounds(m, tw, th, 40)
+          anchors[k * 4] = if (b == null) 0.5f else (b.l + b.r) / 2f / tw
+          anchors[k * 4 + 1] = if (b == null) 1f else 1f - b.t.toFloat() / th
+        }
+        texture = Gl.createTexture()
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, tw, th, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+        count = small.size
+      }
+    } catch (t: Throwable) {
+      Log.w("LwmLive", "Could not load moving areas", t)
+    }
+  }
+
+  fun release() {
+    Gl.deleteTexture(texture)
+    texture = 0
+  }
+
+  private companion object {
+    const val MAX_SIDE = 640
   }
 }

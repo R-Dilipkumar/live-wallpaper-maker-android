@@ -26,9 +26,21 @@
 
 ## Features
 
+**New in 1.3:** bring a still picture to life: paint a part and make it flow, sway, shimmer, glow or twinkle (a sword's aura, wind chimes, stars), or add shooting stars, rising embers or falling petals over it. Tilt the phone to switch between scenes like a hologram card, and make layers react to tilt, page swipes or the time of day. Parallax no longer has to zoom your picture ("Keep size"). The live preview can be made smaller, bigger or full screen, and shows what you're changing as you change it. Settings start with the main options; "All options" shows the rest. A battery mode (Battery saver, Balanced, Smooth). Smoother, quicker tilt, and no more empty copies when you open a template and go back.
+
+**New in 1.2:** a photo editor. Crop and turn a photo, erase parts, pick parts out into their own layers (the person, a monster, and what's left becomes the background), tidy the edges, and fill gaps. The new layers get depth automatically, so a flat picture turns 3D. Cut-outs can have an outline, a glow or a shadow that slides as you tilt. Every option has a (?) that explains it. Also fixes the wallpaper not drawing on some phones (Mali GPUs) and small GIFs failing to import.
+
 **New in 1.1:** one-tap 3D photos, tap effects, separate lock-screen and home-screen scenes, motion photos, animated stickers, shapes, your own fonts, colours that follow the day, and sharing your wallpaper as a video or GIF.
 
 - **One-tap 3D photo.** Pick a photo with a person, pet or object in it: the app cuts it out on your phone, fills in the background behind it, and makes them float, with the clock tucked *behind* them. If a phone can't do the cut-out, it makes a floating 3D photo card instead.
+- **Bring a photo to life.** Paint the part that should move and choose Flowing (aura, smoke, water), Swaying (chimes, leaves), Shimmering (heat, magic), Glowing or Twinkling (stars). Add shooting stars, embers, petals, snow, rain, fireflies or bokeh over the whole picture, or a slow zoom.
+- **Tilt to switch scenes.** Upright shows one wallpaper, a small tilt another, more tilt another, with a fade, wipe, dissolve, 3D flip or cube between them.
+- **Reactions (sandbox).** "When I tilt / swipe pages / the time changes, change this layer's opacity, size, turn, position, blur or colour". Mix as many as you like.
+- **Live preview you can work in.** Resize it, go full screen, and keep moving layers while it plays. A small label shows what you're changing.
+- **Photo editor.** Crop, turn and mirror; erase and restore with a brush (with a magnifier while you paint); magic erase a plain background; choose parts with a brush, lasso, magic wand, or Auto (finds people, animals and things on your phone); turn a chosen part into its own layer and fill the gap it leaves; soften, grow or shrink edges, snap them to the picture, and clean dark or light halos. Everything can be undone, and photos can be edited again later from the original.
+- **Make 3D from any photo layer.** One tap (also after cropping): the people, animals and things in the photo each get their own layer with depth, and the background behind them is filled in. In the editor it's **New layers → Split automatically**.
+- **Cut-out effects.** A sticker outline or soft glow around see-through layers, and a shadow that moves the other way when you tilt the phone.
+- **Help on every option.** Tap the (?) next to any setting to see what it does.
 - **Layers, like a design app.** Mix photos, videos, GIFs, gradients, particles (snow, rain, bokeh, stars, fireflies, bubbles) and text with a live clock or date. Drag, pinch and twist layers right in the preview.
 - **Depth you can feel.** Give each layer its own **tilt** and **swipe** depth for a 3D parallax effect, using the phone's motion sensor and the home-screen pages.
 - **Animation.** Ready-made moves (Ken Burns, float, pulse, sway, spin, breathe, drift) or your own **keyframes** for position, size, turn and opacity.
@@ -74,7 +86,7 @@
 2. **Layers tab:** add photos, GIFs, videos, gradients, particles or text. Top of the list is the front.
 3. **Edit / Effects / Motion tabs:** change the selected layer. You can also drag, pinch and twist it in the preview.
 4. **Scenes tab:** add scenes, choose how each one comes in, and when they switch.
-5. Use the controls under the preview: pause, the slider (acts like swiping home-screen pages), phone tilt, and **▶ Play as wallpaper** to try timers, intros, time of day, the lock screen and tap effects (tap the preview).
+5. Use the controls under the preview: pause, **Swipe** (acts like swiping home-screen pages) and **Tilt** (phone tilt on or off). Tap **Play as wallpaper** on the preview to try timers, intros, time of day and tap effects (tap the preview); while it plays, **Lock** / **Unlock** and **Double-tap** test those events and **Stop** goes back to editing.
 6. **Share** (top bar): make a video or GIF of the current scene.
 7. Tap **Apply**. The first time, Android shows its wallpaper screen: tap **Set wallpaper**. After that, Apply updates the wallpaper straight away.
 
@@ -89,7 +101,10 @@
 ## Good to know
 
 - **Swipe parallax, double-tap and tap effects** depend on your launcher. Some launchers don't report home-screen swipes or taps.
-- **Lock screen:** Android asks where to use the wallpaper. Whether a live wallpaper can show on the lock screen depends on your phone; lock-screen-only scenes need that.
+- **Lock screen:** Android asks where to use the wallpaper. Whether a live wallpaper can show on the lock screen depends on your phone; lock-screen-only scenes need that. Xiaomi phones (HyperOS) usually keep their own lock-screen wallpaper, so there it may show on the home screen only.
+- **Battery:** the wallpaper runs in its own small process that never loads the editor. It only draws while you can see it, and a still scene costs nothing after its first frame. In Battery saver, animations rest when the phone has been still for 20 seconds.
+- **Moving parts** are painted on the picture as it is now; if you crop or turn the photo afterwards, paint them again.
+- **Photo editor:** photos are edited at up to 2560 px. Each new layer is a full-size see-through picture, so many parts in one scene use more memory. The Auto picker needs Google Play services, like the 3D photo.
 - **3D photo cut-out** uses Google's on-phone ML Kit through Google Play services. The first time, it downloads a small model. Without Play services you get the floating 3D card instead.
 - Keep to **2 videos per scene**. More can be too much for some phones' video decoders.
 - Clips can be up to **60 seconds** (ping-pong up to 15 seconds). Videos play **without sound**.

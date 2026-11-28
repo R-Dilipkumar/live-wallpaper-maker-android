@@ -27,6 +27,8 @@ data class MotionInput(
   val swipe: Float = 0.5f,
   val tiltX: Float = 0f,
   val tiltY: Float = 0f,
+  /** Time of day in hours (0..24), for time-of-day reactions. */
+  val hour: Float = 12f,
 )
 
 object Geometry {
@@ -48,9 +50,27 @@ object Geometry {
 
   /** Cover layers grow just enough that swipe/tilt movement never shows their edges. */
   fun overscan(layer: Layer): Float =
-    if (layer.fit == Fit.COVER || layer.type == LayerType.GRADIENT) {
+    if (layer.type == LayerType.MEDIA && layer.edges == EdgeMode.MIRROR) 1f
+    else if (layer.fit == Fit.COVER || layer.type == LayerType.GRADIENT) {
       1f + abs(layer.motion.swipeDepth) + 2f * abs(layer.motion.tiltDepth)
     } else 1f
+
+  /**
+   * For "keep size" layers: how much bigger than the picture to draw (x, y; 1 = exactly the picture), so the
+   * mirrored strip covers everything parallax and motion can uncover. At most 2 (one mirror on each side).
+   */
+  fun edgeExtension(layer: Layer, pose: Pose, screenW: Float, screenH: Float): Pair<Float, Float> {
+    if (layer.type != LayerType.MEDIA || layer.edges != EdgeMode.MIRROR || layer.fit != Fit.COVER) return 1f to 1f
+    val m = layer.motion
+    var extra = if (m.preset != MotionPreset.NONE) 0.06f else 0f
+    if (m.keyframes.isNotEmpty() || layer.reactions.isNotEmpty()) extra += 0.1f
+    val mx = (0.5f * abs(m.swipeDepth) + abs(m.tiltDepth) + extra) * screenW
+    val my = (abs(m.tiltDepth) + extra) * screenH
+    if (mx <= 0f && my <= 0f) return 1f to 1f
+    val sx = (1f + 2f * mx / max(1f, pose.width)).coerceAtMost(2f)
+    val sy = (1f + 2f * my / max(1f, pose.height)).coerceAtMost(2f)
+    return sx to sy
+  }
 
   /** Size of the layer's content before fitting. Gradients and particles fill the screen. */
   fun pose(
@@ -95,8 +115,54 @@ object Geometry {
         AnimProperty.OPACITY -> opacity *= v
       }
     }
+    for (r in layer.reactions) {
+      val v = react(r, input)
+      when (r.output) {
+        ReactOutput.OPACITY -> opacity *= v
+        ReactOutput.SIZE -> scale *= max(0.01f, v)
+        ReactOutput.TURN -> rotation += v
+        ReactOutput.MOVE_X -> cx += v * screenW
+        ReactOutput.MOVE_Y -> cy += v * screenH
+        else -> Unit
+      }
+    }
     return Pose(cx, cy, fw * scale, fh * scale, rotation, opacity.coerceIn(0f, 1f))
   }
+
+  fun inputValue(i: ReactInput, input: MotionInput): Float = when (i) {
+    ReactInput.TILT_SIDE -> input.tiltX
+    ReactInput.TILT_FORWARD -> input.tiltY
+    ReactInput.SWIPE -> input.swipe
+    ReactInput.TIME_OF_DAY -> input.hour
+  }
+
+  /** The reaction's output value for this input. */
+  fun react(r: Reaction, input: MotionInput): Float {
+    val v = inputValue(r.input, input)
+    val span = r.inTo - r.inFrom
+    val t = if (abs(span) < 1e-4f) (if (v >= r.inTo) 1f else 0f) else ((v - r.inFrom) / span).coerceIn(0f, 1f)
+    val e = ease(r.easing, t)
+    return r.outFrom + (r.outTo - r.outFrom) * e
+  }
+
+  /** The layer's effects with its reactions applied (blur, brightness, hue, saturation). */
+  fun reactedEffects(layer: Layer, input: MotionInput): Effects {
+    if (layer.reactions.none { it.output in EFFECT_OUTPUTS }) return layer.effects
+    var e = layer.effects
+    for (r in layer.reactions) {
+      val v = react(r, input)
+      e = when (r.output) {
+        ReactOutput.BLUR -> e.copy(blur = (e.blur + v).coerceIn(0f, 1f))
+        ReactOutput.BRIGHTNESS -> e.copy(brightness = (e.brightness + v).coerceIn(-1f, 1f))
+        ReactOutput.HUE -> e.copy(hue = e.hue + v)
+        ReactOutput.SATURATION -> e.copy(saturation = (e.saturation * v).coerceIn(0f, 3f))
+        else -> e
+      }
+    }
+    return e
+  }
+
+  private val EFFECT_OUTPUTS = setOf(ReactOutput.BLUR, ReactOutput.BRIGHTNESS, ReactOutput.HUE, ReactOutput.SATURATION)
 
   data class PresetOffsets(
     val dx: Float = 0f,

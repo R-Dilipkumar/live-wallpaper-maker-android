@@ -28,6 +28,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic
 import io.github.rdilipkumar.livewallpapermaker.ui.ChipRow
 import io.github.rdilipkumar.livewallpapermaker.ui.Hint
 import io.github.rdilipkumar.livewallpapermaker.ui.MainViewModel
+import io.github.rdilipkumar.livewallpapermaker.ui.Help
 import io.github.rdilipkumar.livewallpapermaker.ui.SectionTitle
 import io.github.rdilipkumar.livewallpapermaker.ui.SwitchRow
 
@@ -47,11 +48,11 @@ fun ExportSheet(vm: MainViewModel, project: Project, scene: Scene?, onDismiss: (
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
       Text("Share as video or GIF", style = MaterialTheme.typography.titleLarge)
       Hint("Makes a clip of \"${scene?.name ?: "this scene"}\" to post or send. It's saved in your gallery too.")
-      SectionTitle("Format")
+      SectionTitle("Format", help = Help.EXPORT_FORMAT)
       ChipRow(listOf(false, true), gif, { if (it) "GIF (small, loops everywhere)" else "Video (sharp, MP4)" }, { gif = it })
-      SectionTitle("Length")
+      SectionTitle("Length", help = Help.EXPORT_LENGTH)
       ChipRow(lengths, seconds, { "$it s" }, { seconds = it })
-      SwitchRow("Show the depth", sway, { sway = it }, "Gently sways the tilt so 3D and parallax layers move")
+      SwitchRow("Show the depth", sway, { sway = it }, "Gently sways the tilt so 3D and parallax layers move", help = Help.EXPORT_DEPTH)
       Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
         Button(
