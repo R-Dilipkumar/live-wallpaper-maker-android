@@ -93,7 +93,7 @@
 ## How it works
 
 - When you add a video or GIF, the app trims it, resizes it to fit your screen and bakes the loop transition into a short MP4, using the GPU and the phone's video encoder. The heavy work happens once, here.
-- The wallpaper then plays those MP4s with the phone's hardware video decoder and draws every layer with OpenGL ES in a single pass, with effects included. It runs in its own small process (about 60–70 MB with two videos).
+- The wallpaper then plays those MP4s with the phone's hardware video decoder and draws every layer with OpenGL ES in a single pass, with effects included. It runs in its own small process.
 - **3D photos:** ML Kit finds the subject's outline on the phone; the gap behind it is filled from the surrounding colours, and the subject is placed on its own layer that moves more when you tilt.
 - **Exports** draw the scene with the same code as the wallpaper, frame by frame, straight into the phone's video encoder (or a GIF with a shared colour palette and steady dithering, so it doesn't shimmer).
 - It draws only while visible. A still scene draws one frame and then stops. When it's hidden or the screen is off, it uses no CPU, and after 30 seconds hidden it frees its video decoders. Battery Saver slows it down or pauses it (your choice), and it slows down if the phone gets hot.
