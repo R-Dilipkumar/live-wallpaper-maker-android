@@ -1,6 +1,5 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.creator
 
-import io.github.rdilipkumar.livewallpapermaker.engine.model.Crop
 import io.github.rdilipkumar.livewallpapermaker.engine.pixels.MaskRect
 import java.util.Arrays
 import kotlin.math.abs
