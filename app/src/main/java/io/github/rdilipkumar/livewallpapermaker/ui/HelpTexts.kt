@@ -11,8 +11,10 @@ object Help {
 
   // ---- Edit tab ----
   const val LAYER_NAME = "Only for you, to find layers in the list."
-  const val FIT = "How the picture fills the screen.\n• Cover: fills the whole screen, trimming what sticks out.\n• Contain: shows all of it, with empty bands.\n" +
-    "• Stretch: fills the screen exactly, squashing it if needed.\n• Blur fill: shows all of it over a blurred copy of itself."
+  const val FIT = "How the picture fills the screen.\n• Fill: covers the whole screen, trimming what sticks out. Move or crop it to choose what shows.\n" +
+    "• Show all: shows all of it, with empty bands.\n• Squash to fit: fills the screen exactly, squeezing it if needed.\n" +
+    "• Show all, blurred edges: shows all of it over a blurred copy of itself."
+  const val CROP_CLIP = "Cuts the edges off this video. Drag the corners or sides, or pick a shape. The video itself isn't changed, so you can crop again any time."
   const val PLAYBACK_SPEED = "Plays this video slower or faster. The loop stays seamless."
   const val TRIM_LOOP = "Choose another part of the clip or another way to join its end to its start."
   const val GRADIENT = "Up to four colours that blend into each other. Tap a dot to change its colour; + and − add or remove one."
@@ -39,6 +41,8 @@ object Help {
   const val POS_X = "Moves the layer left or right, as a share of the screen width."
   const val POS_Y = "Moves the layer up or down, as a share of the screen height."
   const val POS_SIZE = "Makes the layer bigger or smaller. 1.00x is its normal size."
+  const val POS_WIDTH = "Squeezes or stretches only the width. 100% keeps the true proportions."
+  const val POS_HEIGHT = "Squeezes or stretches only the height. 100% keeps the true proportions."
   const val POS_TURN = "Turns the layer around its middle."
   const val OPACITY = "How solid the layer is. 0% is invisible."
   const val BLEND = "How this layer mixes with the ones behind it.\n• Normal: covers them.\n• Add: brightens, great for light, fire and sparks.\n" +
@@ -147,9 +151,10 @@ object Help {
   // ---- Clip import ----
   const val TRIM = "Pick which part of the clip to use. Drag both ends of the bar."
   const val LOOP_STYLE = "How the end of the clip joins its start, so it loops without a jump.\n• Plain: just starts again.\n• Crossfade: blends the end into the start.\n" +
-    "• Zoom dissolve: blends with a little zoom.\n• Fade to black: dips to black between loops.\n• Ping-pong: plays forwards, then backwards."
+    "• Zoom dissolve: blends with a little zoom.\n• Fade to black: dips to black between loops.\n• Forward & back: plays forwards, then backwards, so it never has to jump."
   const val BLEND_LENGTH = "How long the end and start blend together. Longer is smoother but uses more of the clip."
-  const val SMOOTH_FRAMES = "Adds in-between frames to choppy GIFs, so they move more softly. It can add a little ghosting."
+  const val SMOOTH_FRAMES = "Blends extra frames in between, so choppy clips move more softly. Fast movement can look slightly doubled."
+  const val TURN_LENGTH = "How long the clip takes to slow down before it turns around, and to pick up speed again. Off turns at once."
   const val QUALITY = "720p makes smaller files and uses less battery; 1080p is sharper."
   const val STICKER = "Keeps the GIF's see-through parts, so it can sit on top of other layers like a sticker."
 

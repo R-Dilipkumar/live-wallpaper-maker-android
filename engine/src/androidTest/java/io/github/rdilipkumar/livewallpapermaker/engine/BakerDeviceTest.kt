@@ -69,7 +69,8 @@ class BakerDeviceTest {
     for (style in LoopStyle.entries) {
       val (_, info) = bake("portrait_rot90.mp4", BakeOptions(loop = style), out = "style-${style.name}.mp4")
       assertTrue("$style frames ${info.frames}", info.frames > 20)
-      if (style == LoopStyle.PING_PONG) assertTrue("ping-pong ${info.durationMs}", info.durationMs in 3700..4100)
+      // 2 s there and 2 s back, plus half a second of slowing down at each of the two turns.
+      if (style == LoopStyle.PING_PONG) assertTrue("ping-pong ${info.durationMs}", info.durationMs in 4700..5100)
     }
   }
 
@@ -80,7 +81,7 @@ class BakerDeviceTest {
     assertEquals(128, info.height) // 120 rounded to 16
     assertTrue("duration ${info.durationMs}", info.durationMs in 2900..3000)
     assertTrue("frames ${info.frames}", info.frames in 88..91)
-    val (_, smooth) = bake("anim.gif", BakeOptions(loop = LoopStyle.CROSSFADE, smoothGif = true), gif = true, out = "smooth.mp4")
+    val (_, smooth) = bake("anim.gif", BakeOptions(loop = LoopStyle.CROSSFADE, smooth = true), gif = true, out = "smooth.mp4")
     assertTrue(smooth.frames > 60)
   }
 
@@ -138,5 +139,29 @@ class BakerDeviceTest {
     assertEquals(90, TestFiles.inspect(rotated).rotation)
     val probe = Remuxer.probe(TestFiles.target, Uri.fromFile(rotated))
     assertTrue(probe.height > probe.width)
+  }
+
+  /** The loop's seam and its turning point must look as calm as any other pair of frames. */
+  @Test
+  fun forwardAndBackTurnsWithoutAJolt() {
+    val (file, info) = bake("portrait_rot90.mp4", BakeOptions(loop = LoopStyle.PING_PONG, loopWindowMs = 600), out = "turn.mp4")
+    val step = 1_000_000L / 30
+    val seam = TestFiles.diff(TestFiles.frameAt(file, info.durationMs * 1000), TestFiles.frameAt(file, 0))
+    val middleUs = info.durationMs * 500
+    val turn = TestFiles.diff(TestFiles.frameAt(file, middleUs), TestFiles.frameAt(file, middleUs + step))
+    val moving = TestFiles.diff(TestFiles.frameAt(file, middleUs / 2), TestFiles.frameAt(file, middleUs / 2 + step))
+    assertTrue("seam $seam, turn $turn, normal movement $moving", seam <= moving + 1.0 && turn <= moving + 1.0)
+    // The way back is the way there: the same distance from the turn shows the same picture.
+    val there = TestFiles.frameAt(file, middleUs - 800_000)
+    val back = TestFiles.frameAt(file, middleUs + 800_000)
+    assertTrue("there and back differ by ${TestFiles.diff(there, back)}", TestFiles.diff(there, back) < 6.0)
+  }
+
+  @Test
+  fun smoothVideoHasBlendedFramesInBetween() {
+    val (_, plain) = bake("portrait_rot90.mp4", BakeOptions(loop = LoopStyle.NONE), out = "plain.mp4")
+    val (_, smooth) = bake("portrait_rot90.mp4", BakeOptions(loop = LoopStyle.NONE, smooth = true), out = "smoothvid.mp4")
+    assertTrue("${plain.frames} -> ${smooth.frames}", smooth.frames > plain.frames * 1.8)
+    assertTrue("same length: ${plain.durationMs} and ${smooth.durationMs}", kotlin.math.abs(plain.durationMs - smooth.durationMs) < 60)
   }
 }

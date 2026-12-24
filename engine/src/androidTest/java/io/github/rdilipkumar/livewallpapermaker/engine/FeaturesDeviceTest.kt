@@ -14,6 +14,8 @@ import io.github.rdilipkumar.livewallpapermaker.engine.creator.SceneExporter
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.StickerSheet
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Asset
 import io.github.rdilipkumar.livewallpapermaker.engine.model.AssetKind
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Crop
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.GradientSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
@@ -33,6 +35,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.TouchKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Transform
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Transition
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TransitionType
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.saveTo
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -229,5 +232,28 @@ class FeaturesDeviceTest {
     val d = GifStreamDecoder(gifFile.readBytes())
     assertEquals(208, d.width)
     assertEquals(30, d.scanDelays().size) // 2 s at 15 fps
+  }
+
+  /** Four coloured quarters: a crop must show exactly the quarter it names, also blurred. */
+  @Test
+  fun cropShowsTheChosenPart() {
+    storage.assetsDir.mkdirs()
+    val colours = listOf(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF).map { it.toInt() }
+    val px = IntArray(200 * 200) { i -> colours[(if (i % 200 < 100) 0 else 1) + (if (i / 200 < 100) 0 else 2)] }
+    Bitmap.createBitmap(px, 200, 200, Bitmap.Config.ARGB_8888).saveTo(File(storage.assetsDir, "q.png"), Bitmap.CompressFormat.PNG, 100)
+    val asset = Asset("q", AssetKind.IMAGE, "q.png", 200, 200)
+    val quarters = listOf(Crop(0f, 0f, 0.5f, 0.5f), Crop(0.5f, 0f, 1f, 0.5f), Crop(0f, 0.5f, 0.5f, 1f), Crop(0.5f, 0.5f, 1f, 1f))
+    for (blur in listOf(0f, 0.1f)) quarters.forEachIndexed { i, crop ->
+      frames.set(0)
+      start(Project("crop$i-$blur", assets = listOf(asset), scenes = listOf(Scene("s", layers = listOf(Layer("l", assetId = "q", crop = crop, effects = Effects(blur = blur)))))))
+      assertTrue(waitFrames(1))
+      Thread.sleep(250)
+      val c = lastPixels!![0]
+      val want = colours[i]
+      val off = abs(r(c) - r(want)) + abs(g(c) - g(want)) + abs(b(c) - b(want))
+      assertTrue("quarter $i blur $blur shows ${Integer.toHexString(c)}", off < 90)
+      renderer.setProject(null)
+      Thread.sleep(80)
+    }
   }
 }

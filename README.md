@@ -26,6 +26,8 @@
 
 ## Features
 
+**In the code, not in the 1.3.0 download yet:** a **forward and back** loop that slows down before each turn, blended in-between frames for videos, free crop, and separate width and height. Sturdier too: a damaged project no longer costs you its photos and videos, a stuck video starts again by itself, and exports are checked before the app says "Saved".
+
 **New in 1.3:** bring a still picture to life: paint a part and make it flow, sway, shimmer, glow or twinkle (a sword's aura, wind chimes, stars), or add shooting stars, rising embers or falling petals over it. Tilt the phone to switch between scenes like a hologram card, and make layers react to tilt, page swipes or the time of day. Parallax no longer has to zoom your picture ("Keep size"). The live preview can be made smaller, bigger or full screen, and shows what you're changing as you change it. Settings start with the main options; "All options" shows the rest. A battery mode (Battery saver, Balanced, Smooth). Smoother, quicker tilt, and no more empty copies when you open a template and go back.
 
 **New in 1.2:** a photo editor. Crop and turn a photo, erase parts, pick parts out into their own layers (the person, a monster, and what's left becomes the background), tidy the edges, and fill gaps. The new layers get depth automatically, so a flat picture turns 3D. Cut-outs can have an outline, a glow or a shadow that slides as you tilt. Every option has a (?) that explains it. Also fixes the wallpaper not drawing on some phones (Mali GPUs) and small GIFs failing to import.
@@ -55,7 +57,8 @@
 - **Motion photos come alive:** Pixel and Samsung motion photos become looping live layers.
 - **Animated stickers:** transparent GIFs stay transparent and keep moving over your other layers.
 - **Text extras:** outlines, your own font files, battery level, a new short quote each day, and countdowns to a date.
-- **Seamless video loops.** Videos and GIFs are trimmed and turned into a loop when you add them: crossfade, zoom dissolve, fade to black or ping-pong, so the jump back to the start is invisible.
+- **Seamless video loops.** Videos and GIFs are trimmed and turned into a loop when you add them: crossfade, zoom dissolve, fade to black, or **forward and back** (1-2-3-4-5-4-3-2-1), which slows down before each turn. "Smooth between frames" blends extra frames in between.
+- **Size it your way.** Fill the screen, show all of it, or squash it to fit; crop a video freely or to a shape; and change width and height separately.
 - **13 templates** to start from. Six of them (Snowy night, Lock & home, Aurora, Rainy evening, Fireflies, Blank) need no media at all.
 - **Share your creations** as a video or GIF to post anywhere, or as a `.lwm` file that anyone with the app can open and edit.
 - Undo/redo, autosave, and Material You colours that follow your wallpaper. The APK is about 4 MB.
@@ -63,7 +66,8 @@
 
 <p align="center">
   <img src="docs/screenshots/editor-effects.png" width="230" alt="Effects panel with one-tap looks">
-  <img src="docs/screenshots/import-sheet.png" width="230" alt="Trim and loop options when adding a video">
+  <img src="docs/screenshots/import-sheet.png" width="230" alt="Trim, loop and smoothing options when adding a video">
+  <img src="docs/screenshots/crop.png" width="230" alt="Cropping a video by dragging its corners">
   <img src="docs/screenshots/transition-cube.png" width="300" alt="Cube transition between two scenes">
 </p>
 
@@ -72,6 +76,8 @@
   <img src="docs/screenshots/photo-card-sticker.png" width="230" alt="Floating 3D photo card with an animated sticker">
   <img src="docs/screenshots/export-sheet.png" width="230" alt="Share as video or GIF">
 </p>
+
+<p align="center"><sub>The clip in the loop and crop pictures is from <a href="https://peach.blender.org/">Big Buck Bunny</a>, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. The cube, ripple and photo card pictures are from version 1.1.</sub></p>
 
 ## Download
 
@@ -109,7 +115,7 @@
 - **3D photo cut-out** uses Google's on-phone ML Kit (a beta version) through Google Play services. The first time, Play services downloads a small model. Without Play services you get the floating 3D card instead.
 - **If something can't be read** (a damaged project, a missing video), the app says so and keeps your files. A damaged wallpaper stays in the list until you delete it.
 - Keep to **2 videos per scene**. More can be too much for some phones' video decoders.
-- Clips can be up to **60 seconds** (ping-pong up to 15 seconds). Videos play **without sound**.
+- Clips can be up to **60 seconds** (forward and back up to 15 seconds). Videos play **without sound**.
 - **Transparent GIFs** become animated stickers (up to 120 frames; longer ones keep every few frames at the same speed). Turn that off to use them as full-screen clips.
 - **Exports** are saved to Movies (video) or Pictures (GIF) in a "Live Wallpaper Maker" folder.
 - **HDR videos** are converted to normal colours. If a phone can't decode a video format at all, the app says so instead of failing silently.

@@ -1,5 +1,6 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -92,7 +93,8 @@ data class VideoPrep(
   val loop: LoopStyle = LoopStyle.CROSSFADE,
   val loopWindowMs: Int = 500,
   val fromGif: Boolean = false,
-  val smoothGif: Boolean = false,
+  /** Blended in-between frames. Kept under its old name in project files. */
+  @SerialName("smoothGif") val smooth: Boolean = false,
 )
 
 /** How the end of a clip joins its start. Baked into the MP4 when it is prepared. */
@@ -139,6 +141,8 @@ data class Layer(
   val assetId: String? = null,
   val visible: Boolean = true,
   val fit: Fit = Fit.COVER,
+  /** Cuts the edges off before [fit] places it. */
+  val crop: Crop = Crop(),
   val transform: Transform = Transform(),
   val blend: BlendMode = BlendMode.NORMAL,
   val effects: Effects = Effects(),
@@ -225,7 +229,18 @@ data class Transform(
   val scale: Float = 1f,
   val rotation: Float = 0f,
   val opacity: Float = 1f,
+  /** Width and height on their own, on top of [scale]: under 1 squeezes, over 1 stretches. */
+  val stretchX: Float = 1f,
+  val stretchY: Float = 1f,
 )
+
+/** The part of a video, GIF or picture that shows, as fractions of its width and height from the top left. */
+@Serializable
+data class Crop(val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f) {
+  val width: Float get() = (right - left).coerceIn(0.01f, 1f)
+  val height: Float get() = (bottom - top).coerceIn(0.01f, 1f)
+  val isWhole: Boolean get() = left <= 0f && top <= 0f && right >= 1f && bottom >= 1f
+}
 
 @Serializable
 enum class BlendMode { NORMAL, ADD, SCREEN, MULTIPLY }

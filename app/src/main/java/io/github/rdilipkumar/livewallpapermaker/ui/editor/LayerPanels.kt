@@ -66,6 +66,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.GradientSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LayerType
+import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
 import io.github.rdilipkumar.livewallpapermaker.engine.model.MaskShape
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ParticleKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ParticleSpec
@@ -448,12 +449,20 @@ fun EditPanel(
   }
 }
 
+private fun fitLabel(f: Fit) = when (f) {
+  Fit.COVER -> "Fill"
+  Fit.CONTAIN -> "Show all"
+  Fit.STRETCH -> "Squash to fit"
+  Fit.BLUR_FILL -> "Show all, blurred edges"
+}
+
 @Composable
 private fun MediaSection(
   editor: ProjectEditor, media: MediaActions, photos: PhotoEditing, project: Project, layer: Layer, pick: (String?) -> Unit, all: Boolean,
 ) {
   val id = layer.id
   val asset = project.asset(layer.assetId)
+  var cropping by remember(id) { mutableStateOf(false) }
   SectionTitle("Media")
   if (asset == null) {
     OutlinedButton(onClick = { pick(id) }, modifier = Modifier.fillMaxWidth()) {
@@ -469,12 +478,12 @@ private fun MediaSection(
       Column(Modifier.weight(1f).padding(start = 10.dp)) {
         Text(asset.label.ifEmpty { "Media" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val info = if (asset.kind == AssetKind.VIDEO) {
-          "${asset.width}×${asset.height} · %.1f s · %s loop".format(asset.durationMs / 1000f, nice(asset.prep?.loop?.name ?: "plain"))
+          "${asset.width}×${asset.height} · %.1f s · %s loop".format(asset.durationMs / 1000f, loopLabel(asset.prep?.loop ?: LoopStyle.NONE))
         } else "${asset.width}×${asset.height}${if (asset.hasAlpha) " · transparent" else ""}"
         Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
       OutlinedButton(onClick = { pick(id) }) { Text("Replace") }
       if (asset.kind == AssetKind.IMAGE) {
         OutlinedButton(onClick = { photos.open(id) }) {
@@ -485,13 +494,21 @@ private fun MediaSection(
         HelpIcon(Help.EDIT_PHOTO, Modifier.align(Alignment.CenterVertically), about = "Edit photo")
       }
       if (asset.kind == AssetKind.VIDEO) {
+        OutlinedButton(onClick = { cropping = true }) { Text(if (layer.crop.isWhole) "Crop" else "Crop (on)") }
+        HelpIcon(Help.CROP_CLIP, Modifier.align(Alignment.CenterVertically), about = "Crop")
         OutlinedButton(onClick = { media.requestReprepare(layer) }) { Text("Trim & loop") }
         HelpIcon(Help.TRIM_LOOP, Modifier.align(Alignment.CenterVertically), about = "Trim and loop")
       }
     }
   }
+  if (cropping && asset != null) {
+    CropDialog(asset, media.storage.assetFile(asset), layer.crop, onDismiss = { cropping = false }, onCrop = { c ->
+      cropping = false
+      editor.updateLayer(id, null) { it.copy(crop = c) }
+    })
+  }
   SectionTitle("Fit", help = Help.FIT)
-  ChipRow(Fit.entries, layer.fit, { if (it == Fit.BLUR_FILL) "Blur fill" else nice(it.name) }, { f -> editor.updateLayer(id, null) { it.copy(fit = f) } })
+  ChipRow(Fit.entries, layer.fit, ::fitLabel, { f -> editor.updateLayer(id, null) { it.copy(fit = f) } })
   if (layer.fit == Fit.COVER) {
     SectionTitle("When it moves", help = Help.EDGES)
     ChipRow(
@@ -506,6 +523,9 @@ private fun MediaSection(
     )
   }
 }
+
+/** The true proportions are easy to find again. */
+private fun snapToOne(v: Float) = if (abs(v - 1f) < 0.03f) 1f else v
 
 @Composable
 private fun TransformSection(editor: ProjectEditor, layer: Layer, all: Boolean) {
@@ -523,6 +543,14 @@ private fun TransformSection(editor: ProjectEditor, layer: Layer, all: Boolean) 
   LabeledSlider(
     "Size", t.scale, 0.1f..4f, { v -> editor.updateLayer(id, "ts") { it.copy(transform = t.copy(scale = v)) } }, format = { "%.2fx".format(it) },
     help = Help.POS_SIZE,
+  )
+  LabeledSlider(
+    "Width", t.stretchX, 0.25f..3f, { v -> editor.updateLayer(id, "tw") { it.copy(transform = t.copy(stretchX = snapToOne(v))) } },
+    format = ::percent, help = Help.POS_WIDTH,
+  )
+  LabeledSlider(
+    "Height", t.stretchY, 0.25f..3f, { v -> editor.updateLayer(id, "th") { it.copy(transform = t.copy(stretchY = snapToOne(v))) } },
+    format = ::percent, help = Help.POS_HEIGHT,
   )
   if (all) LabeledSlider(
     "Turn", t.rotation, -180f..180f, { v -> editor.updateLayer(id, "tr") { it.copy(transform = t.copy(rotation = v)) } },

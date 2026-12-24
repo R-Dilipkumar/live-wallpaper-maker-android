@@ -62,12 +62,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private fun loopLabel(l: LoopStyle) = when (l) {
+/** In the order they are offered: the two that suit most clips first. */
+private val LOOPS = listOf(LoopStyle.CROSSFADE, LoopStyle.PING_PONG, LoopStyle.ZOOM_DISSOLVE, LoopStyle.FADE_BLACK, LoopStyle.NONE)
+
+internal fun loopLabel(l: LoopStyle) = when (l) {
   LoopStyle.NONE -> "Plain"
   LoopStyle.CROSSFADE -> "Crossfade"
   LoopStyle.ZOOM_DISSOLVE -> "Zoom dissolve"
   LoopStyle.FADE_BLACK -> "Fade to black"
-  LoopStyle.PING_PONG -> "Ping-pong"
+  LoopStyle.PING_PONG -> "Forward & back"
 }
 
 private fun loopHint(l: LoopStyle) = when (l) {
@@ -75,7 +78,7 @@ private fun loopHint(l: LoopStyle) = when (l) {
   LoopStyle.CROSSFADE -> "Blends the end into the start, so you never see the jump. Best for most clips."
   LoopStyle.ZOOM_DISSOLVE -> "A gentle zoom while the end blends into the start."
   LoopStyle.FADE_BLACK -> "Fades out to black and back in."
-  LoopStyle.PING_PONG -> "Plays forward, then backward. Smooth for nature and slow-motion clips. Up to 15 s."
+  LoopStyle.PING_PONG -> "Plays 1-2-3-4-5, then 4-3-2-1, over and over. It slows down before each turn, so it never jolts. Up to 15 s."
 }
 
 private fun secs(ms: Long) = "%.1f s".format(ms / 1000f)
@@ -129,7 +132,7 @@ fun ImportSheet(actions: MediaActions, pending: PendingClip) {
   var loop by remember { mutableStateOf(prep?.loop ?: if (isGif) LoopStyle.NONE else LoopStyle.CROSSFADE) }
   var window by remember { mutableIntStateOf(prep?.loopWindowMs ?: 600) }
   var quality by remember { mutableIntStateOf(1080) }
-  var smooth by remember { mutableStateOf(prep?.smoothGif ?: false) }
+  var smooth by remember { mutableStateOf(prep?.smooth ?: false) }
   val gif = media as? PickedMedia.Gif
   var asSticker by remember { mutableStateOf(gif?.transparent == true) }
   val motion = (media as? PickedMedia.Video)?.stillUri != null
@@ -227,16 +230,25 @@ fun ImportSheet(actions: MediaActions, pending: PendingClip) {
 
       if (!asSticker) {
       SectionTitle("Loop", help = Help.LOOP_STYLE)
-      ChipRow(LoopStyle.entries, loop, ::loopLabel, { loop = it })
+      ChipRow(LOOPS, loop, ::loopLabel, { loop = it })
       Hint(loopHint(loop))
-      if (loop == LoopStyle.CROSSFADE || loop == LoopStyle.ZOOM_DISSOLVE || loop == LoopStyle.FADE_BLACK) {
+      if (loop == LoopStyle.PING_PONG) {
         LabeledSlider(
-          "Blend length", window.toFloat(), 200f..2000f, { window = it.toInt() }, format = { "%.1f s".format(it / 1000f) }, help = Help.BLEND_LENGTH,
+          "Slow down before turning", window.toFloat(), 0f..2000f, { window = if (it < 60f) 0 else it.toInt() },
+          format = { if (it == 0f) "Off" else "%.1f s".format(it / 1000f) }, help = Help.TURN_LENGTH,
+        )
+      } else if (loop != LoopStyle.NONE) {
+        LabeledSlider(
+          "Blend length", window.coerceAtLeast(200).toFloat(), 200f..2000f, { window = it.toInt() },
+          format = { "%.1f s".format(it / 1000f) }, help = Help.BLEND_LENGTH,
         )
       }
-      if (isGif) {
-        SwitchRow("Smooth between frames", smooth, { smooth = it }, "Softer motion for choppy GIFs (adds slight ghosting)", help = Help.SMOOTH_FRAMES)
-      }
+      SwitchRow(
+        "Smooth between frames", smooth, { smooth = it },
+        if (isGif) "Softer motion for choppy GIFs (adds slight ghosting)" else "Blends extra frames in between (adds slight ghosting to fast motion)",
+        help = Help.SMOOTH_FRAMES,
+      )
+      if (smooth && !isGif) Hint("To see it in full, set Wallpaper > All options > Smoothness to 60 fps. That uses more battery.")
       SectionTitle("Quality", help = Help.QUALITY)
       ChipRow(listOf(720, 1080), quality, { if (it == 720) "720p · smaller" else "1080p · sharper" }, { quality = it })
       }
@@ -257,7 +269,7 @@ fun ImportSheet(actions: MediaActions, pending: PendingClip) {
                 loop = loop,
                 loopWindowMs = window,
                 maxShortSide = quality,
-                smoothGif = smooth,
+                smooth = smooth,
               ),
             )
           },

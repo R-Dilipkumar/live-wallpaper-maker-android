@@ -5,7 +5,6 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.HandlerThread
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.EglCore
-import io.github.rdilipkumar.livewallpapermaker.engine.gl.Fbo
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import io.github.rdilipkumar.livewallpapermaker.engine.model.BlendMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
@@ -16,20 +15,20 @@ import io.github.rdilipkumar.livewallpapermaker.engine.render.Target
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CancellationException
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 data class BakeOptions(
   val trimStartMs: Long = 0,
   /** 0 = to the end. */
   val trimEndMs: Long = 0,
   val loop: LoopStyle = LoopStyle.CROSSFADE,
+  /** Length of the blend; for [LoopStyle.PING_PONG], how long the clip slows down before each turn (0 = turns at once). */
   val loopWindowMs: Int = 500,
   val maxShortSide: Int = 1080,
   val maxFps: Int = 30,
-  val smoothGif: Boolean = false,
+  /** Blends in-between frames, for softer motion. Videos also get up to twice their frame rate. */
+  val smooth: Boolean = false,
 )
 
 data class BakeResult(val width: Int, val height: Int, val durationMs: Long, val frames: Int)
@@ -38,12 +37,17 @@ data class BakeResult(val width: Int, val height: Int, val durationMs: Long, val
  * Turns a video or GIF into a short MP4 that loops seamlessly, using the GPU and the phone's encoder.
  * The loop style is baked in, so the wallpaper only has to play the file. Blocking; call from a worker thread.
  *
- * Crossfade/zoom: the clip starts after its first [BakeOptions.loopWindowMs]; its last window is blended
- * with that skipped opening (read by a second decoder), so the last frame flows into the first.
+ * [LoopTimeline] says which moments of the clip each frame shows. Crossfade/zoom blend the clip's end with its
+ * skipped opening (read by a second decoder), so the last frame flows into the first. Forward and back saves
+ * every frame on the way and plays them again in reverse.
  */
 object LoopBaker {
   /** Ping-pong keeps every frame on disk for the way back, so it is limited to this length. */
   const val PING_PONG_MAX_MS = 15_000L
+  private const val SMOOTH_FPS = 60f
+
+  /** A saved JPEG frame, measured at 0.3 bytes per pixel for a detailed 1080p clip, with some room. */
+  private const val SAVED_BYTES_PER_PIXEL = 0.45f
 
   fun bake(
     source: File,
@@ -62,15 +66,15 @@ object LoopBaker {
     val painter = Painter()
     val gifBytes = if (isGif) source.readBytes() else null
     val opened = ArrayList<BakeSource>()
+    val readers = ArrayList<ClipReader>()
     var encoder: VideoEncoder? = null
-    var fbo: Fbo? = null
     var still: StillTexture? = null
     val tempDir = File(cacheDir, "pingpong-" + System.nanoTime())
 
     fun open(): BakeSource {
       val endMs = if (options.trimEndMs > 0) options.trimEndMs else Long.MAX_VALUE / 1000
       val s = if (gifBytes != null) {
-        GifBakeSource(gifBytes, options.trimStartMs, if (options.trimEndMs > 0) options.trimEndMs else 0, options.smoothGif)
+        GifBakeSource(gifBytes, options.trimStartMs, if (options.trimEndMs > 0) options.trimEndMs else 0, options.smooth)
       } else {
         VideoBakeSource(source, options.trimStartMs * 1000, endMs * 1000, cbHandler)
       }
@@ -80,34 +84,39 @@ object LoopBaker {
 
     try {
       val main = open()
-      var durationUs = main.durationUs
-      var loop = options.loop
-      if (loop == LoopStyle.PING_PONG && durationUs > PING_PONG_MAX_MS * 1000) durationUs = PING_PONG_MAX_MS * 1000
-      val fps = min(options.maxFps.toFloat(), if (main.fps > 0) main.fps else 30f).roundToInt().coerceIn(5, 60)
-      val step = 1_000_000L / fps
-      var windowUs = options.loopWindowMs.toLong() * 1000
-      if (loop == LoopStyle.CROSSFADE || loop == LoopStyle.ZOOM_DISSOLVE || loop == LoopStyle.FADE_BLACK) {
-        windowUs = windowUs.coerceIn(2 * step, durationUs / 3)
-        if (durationUs < 6 * step) loop = LoopStyle.NONE
-      }
+      val pingPong = options.loop == LoopStyle.PING_PONG
+      val durationUs = if (pingPong) min(main.durationUs, PING_PONG_MAX_MS * 1000) else main.durationUs
+      val sourceFps = if (main.fps > 0) main.fps else 30f
+      val softer = options.smooth && !isGif // a GIF already comes blended, at 30 fps
+      val fps = min(if (softer) SMOOTH_FPS else options.maxFps.toFloat(), if (softer) sourceFps * 2 else sourceFps).roundToInt().coerceIn(5, 60)
+      val timeline = LoopTimeline(durationUs, fps, options.loop, options.loopWindowMs * 1000L)
+      val step = timeline.stepUs
 
       val (outW, outH) = VideoEncoder.pickSize(main.width, main.height, options.maxShortSide)
+      if (pingPong) {
+        val needed = (timeline.frames * outW.toLong() * outH * SAVED_BYTES_PER_PIXEL).toLong()
+        if (cacheDir.usableSpace < needed) {
+          throw IOException("Playing back and forth needs ${needed / 1_000_000} MB of free space for a moment. Free some up, or use a shorter clip")
+        }
+      }
       val enc = VideoEncoder(out, outW, outH, fps, VideoEncoder.bitrateFor(outW, outH, fps))
       encoder = enc
       val encSurface = egl.createWindowSurface(enc.inputSurface)
       val screen = Target(null, outW, outH)
       val full = Pose(outW / 2f, outH / 2f, outW.toFloat(), outH.toFloat(), 0f, 1f)
 
-      var lastK = -1L
       var written = 0
-      val expected = max(1L, durationUs / step) * (if (loop == LoopStyle.PING_PONG) 2 else 1)
+      val expected = timeline.frames + timeline.framesBack
+      // Slowing down before a turn needs in-between frames, or the slow part would stutter.
+      val blend = softer || (pingPong && options.loopWindowMs > 0)
+      fun reader(source: BakeSource) = ClipReader(source, painter, outW, outH, blend).also { readers += it }
 
       fun checkCancel() {
         if (isCancelled()) throw CancellationException("Cancelled")
       }
 
       /** Draws via [drawBody] and sends the frame to the encoder at grid slot [k]. */
-      fun emit(k: Long, drawBody: () -> Unit) {
+      fun emit(k: Int, drawBody: () -> Unit) {
         egl.makeCurrent(encSurface)
         painter.use(screen)
         painter.clear(0xFF000000.toInt())
@@ -116,102 +125,50 @@ object LoopBaker {
         if (!egl.swap(encSurface)) throw IOException("The video encoder refused a picture")
         enc.drain(false)
         written++
-        if (written % 4 == 0) onProgress((written.toFloat() / expected).coerceAtMost(0.99f))
+        if (k % 4 == 0) onProgress((k.toFloat() / expected).coerceAtMost(0.99f))
       }
 
-      fun drawSource(s: BakeSource, zoom: Float = 1f, alpha: Float = 1f) {
-        val pose = full.copy(width = full.width * zoom, height = full.height * zoom, opacity = alpha)
-        painter.drawTexture(s.texture, s.oes, s.texMatrix, pose, null, 0f, BlendMode.NORMAL)
-      }
-
-      when (loop) {
-        LoopStyle.NONE, LoopStyle.FADE_BLACK -> {
-          val half = windowUs / 2
-          while (true) {
-            checkCancel()
-            val t = main.next()
-            if (t < 0 || t >= durationUs) break
-            val k = (t.toDouble() / step).roundToLong()
-            if (k <= lastK || k * step >= durationUs) continue
-            lastK = k
-            val alpha = if (loop == LoopStyle.FADE_BLACK) {
-              min(((t + step).toFloat() / half).coerceIn(0f, 1f), ((durationUs - t - step).toFloat() / half).coerceIn(0f, 1f))
-            } else 1f
-            emit(k) { drawSource(main, alpha = alpha) }
-          }
-        }
-        LoopStyle.CROSSFADE, LoopStyle.ZOOM_DISSOLVE -> {
-          val head = open()
-          var headT = head.next()
-          val tailStart = durationUs - windowUs
-          while (true) {
-            checkCancel()
-            val t = main.next()
-            if (t < 0 || t >= durationUs) break
-            if (t < windowUs) continue
-            val k = ((t - windowUs).toDouble() / step).roundToLong()
-            if (k <= lastK || k * step >= durationUs - windowUs) continue
-            lastK = k
-            if (t >= tailStart) {
-              val tau = t - tailStart
-              while (headT >= 0 && headT < tau - step / 2) headT = head.next()
-              val a = (tau.toFloat() / windowUs).coerceIn(0f, 1f)
-              emit(k) {
-                if (loop == LoopStyle.ZOOM_DISSOLVE) {
-                  drawSource(main, zoom = 1f + 0.12f * a)
-                  drawSource(head, zoom = 1.08f - 0.08f * a, alpha = a)
-                } else {
-                  drawSource(main)
-                  drawSource(head, alpha = a)
-                }
-              }
-            } else {
-              emit(k) { drawSource(main) }
-            }
-          }
-        }
-        LoopStyle.PING_PONG -> {
-          tempDir.mkdirs()
-          val f = Fbo(outW, outH).also { fbo = it }
-          val saved = ArrayList<File>()
-          var first = true
-          while (true) {
-            checkCancel()
-            val t = main.next()
-            if (t < 0 || t >= durationUs) break
-            val k = (t.toDouble() / step).roundToLong()
-            if (k <= lastK || k * step >= durationUs) continue
-            lastK = k
-            // Draw into a buffer first so the frame can be saved for the way back.
-            egl.makeCurrent(encSurface)
-            painter.use(Target(f, outW, outH))
-            painter.clear(0xFF000000.toInt())
-            drawSource(main)
-            if (!first) {
-              val bmp = Gl.readPixels(outW, outH)
-              val file = File(tempDir, "f${saved.size}.jpg")
-              bmp.saveTo(file, Bitmap.CompressFormat.JPEG, 92)
-              bmp.recycle()
-              saved += file
-            }
-            first = false
-            emit(k) { painter.copyFull(f.texture, false, Gl.IDENTITY) }
-          }
-          // The newest saved frame is the last one played forward; skip it so the turn does not stutter.
-          if (saved.isNotEmpty()) saved.removeAt(saved.size - 1).delete()
-          val tex = StillTexture().also { still = it }
-          for (i in saved.indices.reversed()) {
-            checkCancel()
-            val bmp = BitmapFactory.decodeFile(saved[i].path) ?: throw IOException("A frame for the way back could not be read")
-            egl.makeCurrent(encSurface)
-            tex.load(bmp)
+      val clip = reader(main)
+      val opening = if (timeline.style == LoopStyle.CROSSFADE || timeline.style == LoopStyle.ZOOM_DISSOLVE) reader(open()) else null
+      val saved = ArrayList<File>()
+      var lastShown = ""
+      var frames = 0
+      egl.makeCurrent(encSurface)
+      for (k in 0 until timeline.frames) {
+        checkCancel()
+        val draws = timeline.at(k)
+        val pictures = draws.map { d -> (if (d.fromOpening) opening!! else clip).frameAt(d.sourceUs) }
+        if (clip.finished && opening == null) break // the file was shorter than it said
+        frames = k + 1
+        val now = draws.joinToString { d -> "${(if (d.fromOpening) opening!! else clip).shown}/${d.alpha}/${d.zoom}" }
+        if (pingPong) {
+          painter.use(Target(pictures[0], outW, outH))
+          saved += File(tempDir, "f$k.jpg").also { f ->
+            val bmp = Gl.readPixels(outW, outH)
+            bmp.saveTo(f, Bitmap.CompressFormat.JPEG, 92)
             bmp.recycle()
-            saved[i].delete()
-            lastK++
-            emit(lastK) {
-              painter.drawTexture(tex.texture, false, Gl.FLIP_V, full, null, 0f, BlendMode.NORMAL)
-            }
           }
+        }
+        // A slow clip repeats pictures; sending each once keeps the file small.
+        if (now == lastShown && k < timeline.frames - 1) continue
+        lastShown = now
+        emit(k) {
+          draws.forEachIndexed { i, d ->
+            val pose = full.copy(width = full.width * d.zoom, height = full.height * d.zoom, opacity = d.alpha)
+            painter.drawTexture(pictures[i].texture, false, Gl.IDENTITY, pose, null, 0f, BlendMode.NORMAL)
+          }
+        }
+      }
+      if (pingPong) {
+        val tex = StillTexture().also { still = it }
+        for (i in saved.size - 2 downTo 1) {
+          checkCancel()
+          val bmp = BitmapFactory.decodeFile(saved[i].path) ?: throw IOException("A frame for the way back could not be read")
+          egl.makeCurrent(encSurface)
+          tex.load(bmp)
+          bmp.recycle()
+          saved[i].delete()
+          emit(frames++) { painter.drawTexture(tex.texture, false, Gl.FLIP_V, full, null, 0f, BlendMode.NORMAL) }
         }
       }
       if (written == 0) throw IOException("No frames could be read from this file")
@@ -220,7 +177,7 @@ object LoopBaker {
       enc.finish()
       encoder = null
       onProgress(1f)
-      return BakeResult(outW, outH, (lastK + 1) * step / 1000, written)
+      return BakeResult(outW, outH, frames * step / 1000, written)
     } catch (t: Throwable) {
       encoder?.cancel()
       out.delete()
@@ -228,7 +185,7 @@ object LoopBaker {
     } finally {
       runCatching { egl.makeCurrent(pbuffer) }
       opened.forEach { runCatching { it.release() } }
-      fbo?.release()
+      readers.forEach { it.release() }
       still?.release()
       painter.release()
       egl.releaseSurface(pbuffer)

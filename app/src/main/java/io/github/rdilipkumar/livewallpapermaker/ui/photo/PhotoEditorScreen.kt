@@ -85,6 +85,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Crop
+import io.github.rdilipkumar.livewallpapermaker.engine.model.CropFrame
+import io.github.rdilipkumar.livewallpapermaker.engine.model.CropFrame.Handle
 import io.github.rdilipkumar.livewallpapermaker.ui.ChipRow
 import io.github.rdilipkumar.livewallpapermaker.ui.ColorPickerDialog
 import io.github.rdilipkumar.livewallpapermaker.ui.Help
@@ -692,35 +695,14 @@ private fun DrawScope.drawCropFrame(session: PhotoEditSession, p: Placement, den
 }
 
 /** Dragging a crop corner, side or the whole frame. */
-private class CropDrag(val corner: Int, val startPos: Offset, val start: Geo) {
+private class CropDrag(val handle: Handle, val startPos: Offset, val start: Geo) {
   fun drag(session: PhotoEditSession, p: Placement, pos: Offset) {
-    val dx = (pos.x - startPos.x) / (p.tw * p.s)
-    val dy = (pos.y - startPos.y) / (p.th * p.s)
-    var (l, t, r, b) = listOf(start.l, start.t, start.r, start.b)
-    val min = 0.05f
-    when (corner) {
-      0 -> { l = (l + dx).coerceIn(0f, r - min); t = (t + dy).coerceIn(0f, b - min) }
-      1 -> { r = (r + dx).coerceIn(l + min, 1f); t = (t + dy).coerceIn(0f, b - min) }
-      2 -> { l = (l + dx).coerceIn(0f, r - min); b = (b + dy).coerceIn(t + min, 1f) }
-      3 -> { r = (r + dx).coerceIn(l + min, 1f); b = (b + dy).coerceIn(t + min, 1f) }
-      4 -> { // move
-        val mx = dx.coerceIn(-l, 1f - r)
-        val my = dy.coerceIn(-t, 1f - b)
-        l += mx; r += mx; t += my; b += my
-      }
-      5 -> l = (l + dx).coerceIn(0f, r - min)
-      6 -> r = (r + dx).coerceIn(l + min, 1f)
-      7 -> t = (t + dy).coerceIn(0f, b - min)
-      8 -> b = (b + dy).coerceIn(t + min, 1f)
-    }
-    val a = session.aspect
-    if (a != null && corner in 0..3) {
-      // Keep the chosen shape: height follows width.
-      val wPx = (r - l) * p.tw
-      val hFrac = (wPx / a) / p.th
-      if (corner <= 1) t = (b - hFrac).coerceAtLeast(0f) else b = (t + hFrac).coerceAtMost(1f)
-    }
-    session.setCrop(l, t, r, b, record = false)
+    val c = CropFrame.drag(
+      Crop(start.l, start.t, start.r, start.b), handle,
+      dx = (pos.x - startPos.x) / (p.tw * p.s), dy = (pos.y - startPos.y) / (p.th * p.s),
+      shape = session.aspect?.let { it * p.th / p.tw },
+    )
+    session.setCrop(c.left, c.top, c.right, c.bottom, record = false)
   }
 
   companion object {
@@ -729,20 +711,22 @@ private class CropDrag(val corner: Int, val startPos: Offset, val start: Geo) {
       val img = p.rect()
       val x0 = img.left + g.l * img.width; val x1 = img.left + g.r * img.width
       val y0 = img.top + g.t * img.height; val y1 = img.top + g.b * img.height
-      val corners = listOf(Offset(x0, y0), Offset(x1, y0), Offset(x0, y1), Offset(x1, y1))
-      corners.forEachIndexed { i, c -> if ((c - pos).getDistance() < grab) return CropDrag(i, pos, g) }
+      val corners = listOf(
+        Handle.TOP_LEFT to Offset(x0, y0), Handle.TOP_RIGHT to Offset(x1, y0),
+        Handle.BOTTOM_LEFT to Offset(x0, y1), Handle.BOTTOM_RIGHT to Offset(x1, y1),
+      )
+      corners.firstOrNull { (it.second - pos).getDistance() < grab }?.let { return CropDrag(it.first, pos, g) }
       val inY = pos.y in y0..y1
       val inX = pos.x in x0..x1
-      val edge = when {
-        session.aspect != null -> -1
-        inY && abs(pos.x - x0) < grab -> 5
-        inY && abs(pos.x - x1) < grab -> 6
-        inX && abs(pos.y - y0) < grab -> 7
-        inX && abs(pos.y - y1) < grab -> 8
-        else -> -1
+      val side = when {
+        session.aspect != null -> null
+        inY && abs(pos.x - x0) < grab -> Handle.LEFT
+        inY && abs(pos.x - x1) < grab -> Handle.RIGHT
+        inX && abs(pos.y - y0) < grab -> Handle.TOP
+        inX && abs(pos.y - y1) < grab -> Handle.BOTTOM
+        else -> null
       }
-      if (edge > 0) return CropDrag(edge, pos, g)
-      return if (inX && inY) CropDrag(4, pos, g) else null
+      return (side ?: Handle.MOVE.takeIf { inX && inY })?.let { CropDrag(it, pos, g) }
     }
   }
 }

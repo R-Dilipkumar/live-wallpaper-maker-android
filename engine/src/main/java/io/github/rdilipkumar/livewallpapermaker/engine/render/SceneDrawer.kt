@@ -1,5 +1,6 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.render
 
+import android.opengl.Matrix
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry
@@ -56,7 +57,7 @@ internal class SceneDrawer(private val painter: Painter, private val sources: So
       val bgLayer = layer.copy(fit = Fit.COVER, transform = Transform(opacity = layer.transform.opacity))
       val bgPose = Geometry.pose(bgLayer, cw, ch, w, h, input)
       val tex = blurred("${scene.id}/${layer.id}#bg", src, 0.85f)
-      painter.drawTexture(tex, false, Gl.IDENTITY, bgPose, layer.effects, input.timeSec, layer.blend, extraBrightness = -0.18f)
+      painter.drawTexture(tex, false, cropped(Gl.IDENTITY, layer), bgPose, layer.effects, input.timeSec, layer.blend, extraBrightness = -0.18f)
     }
     val pose = Geometry.pose(layer, cw, ch, w, h, input)
     drawSource("${scene.id}/${layer.id}", src, layer, pose, input, Geometry.edgeExtension(layer, pose, w, h), sources.live(scene, layer))
@@ -75,13 +76,24 @@ internal class SceneDrawer(private val painter: Painter, private val sources: So
     val blurredTex = if (e.blur > 0.01f) blurred(key, src, e.blur) else 0
     val plain = blurredTex == 0
     painter.drawTexture(
-      if (plain) src.texture else blurredTex, plain && src.oes, if (plain) src.texMatrix else Gl.IDENTITY,
+      if (plain) src.texture else blurredTex, plain && src.oes, cropped(if (plain) src.texMatrix else Gl.IDENTITY, layer),
       pose, e, input.timeSec, layer.blend,
       mask = layer.mask, feather = layer.maskFeather,
       shadowShiftX = sx, shadowShiftY = sy,
       uvScaleX = ext.first, uvScaleY = ext.second,
       live = live, liveAreas = layer.live,
     )
+  }
+
+  private val cropMatrix = FloatArray(16)
+
+  /** The texture matrix for only the part of the picture the layer shows. In it, v runs upwards. */
+  private fun cropped(whole: FloatArray, layer: Layer): FloatArray {
+    val c = layer.crop
+    if (c.isWhole || layer.type != LayerType.MEDIA) return whole
+    Matrix.translateM(cropMatrix, 0, whole, 0, c.left, 1f - c.top - c.height, 0f)
+    Matrix.scaleM(cropMatrix, 0, c.width, c.height, 1f)
+    return cropMatrix
   }
 
   private fun blurred(key: String, src: FrameSource, amount: Float): Int {

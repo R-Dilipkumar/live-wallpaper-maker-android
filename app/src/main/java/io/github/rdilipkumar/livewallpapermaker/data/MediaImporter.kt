@@ -264,7 +264,7 @@ class MediaImporter(private val context: Context, private val repo: ProjectRepos
         loop = options.loop,
         loopWindowMs = options.loopWindowMs,
         fromGif = isGif,
-        smoothGif = options.smoothGif,
+        smooth = options.smooth,
       ),
     )
   }

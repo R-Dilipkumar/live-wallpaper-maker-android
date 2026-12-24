@@ -84,7 +84,7 @@ object Geometry {
     val (fw, fh) = when (layer.type) {
       LayerType.GRADIENT, LayerType.PARTICLES -> screenW to screenH
       LayerType.TEXT -> contentW to contentH
-      LayerType.MEDIA -> fitSize(layer.fit, contentW, contentH, screenW, screenH)
+      LayerType.MEDIA -> fitSize(layer.fit, contentW * layer.crop.width, contentH * layer.crop.height, screenW, screenH)
     }
     val t = layer.transform
     var cx = screenW / 2f + t.x * screenW
@@ -126,7 +126,7 @@ object Geometry {
         else -> Unit
       }
     }
-    return Pose(cx, cy, fw * scale, fh * scale, rotation, opacity.coerceIn(0f, 1f))
+    return Pose(cx, cy, fw * scale * t.stretchX, fh * scale * t.stretchY, rotation, opacity.coerceIn(0f, 1f))
   }
 
   fun inputValue(i: ReactInput, input: MotionInput): Float = when (i) {

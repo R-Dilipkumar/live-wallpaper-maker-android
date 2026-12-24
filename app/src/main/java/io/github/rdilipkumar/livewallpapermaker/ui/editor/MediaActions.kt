@@ -10,6 +10,7 @@ import io.github.rdilipkumar.livewallpapermaker.data.NoSubjectFound
 import io.github.rdilipkumar.livewallpapermaker.data.PickedMedia
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.BakeOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Asset
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Crop
 import io.github.rdilipkumar.livewallpapermaker.engine.model.EdgeMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
@@ -133,12 +134,12 @@ class MediaActions(
       val asset =
         if (pending.reprepare != null) importer.reprepare(pending.reprepare, options, onProgress)
         else importer.importClip(pending.media!!, options, onProgress)
-      attach(asset, pending.targetLayerId)
+      attach(asset, pending.targetLayerId, keepCrop = pending.reprepare != null)
     }
   }
 
   /** Puts [asset] into the layer (or a new layer on top of the current scene). */
-  private fun attach(asset: Asset, targetLayerId: String?, fit: Fit? = null, scale: Float? = null) {
+  private fun attach(asset: Asset, targetLayerId: String?, fit: Fit? = null, scale: Float? = null, keepCrop: Boolean = false) {
     val p = editor.project.value ?: return
     if (targetLayerId == null || p.scenes.none { s -> s.layers.any { it.id == targetLayerId } }) {
       val layer = Layer(
@@ -155,7 +156,12 @@ class MediaActions(
       q.copy(
         assets = q.assets + asset,
         scenes = q.scenes.map { s ->
-          s.copy(layers = s.layers.map { l -> if (l.id == targetLayerId) l.copy(assetId = asset.id, type = LayerType.MEDIA, fit = fit ?: l.fit) else l })
+          s.copy(
+            layers = s.layers.map { l ->
+              if (l.id != targetLayerId) l
+              else l.copy(assetId = asset.id, type = LayerType.MEDIA, fit = fit ?: l.fit, crop = if (keepCrop) l.crop else Crop())
+            },
+          )
         },
       )
     }
