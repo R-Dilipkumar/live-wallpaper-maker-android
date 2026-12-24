@@ -15,6 +15,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.EdgeMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LayerType
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
 import io.github.rdilipkumar.livewallpapermaker.engine.model.StorageLayout
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TextSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Transform
@@ -126,7 +127,8 @@ class MediaActions(
     else pendingClip.value = PendingClip(null, layer.id, asset)
   }
 
-  fun startClip(pending: PendingClip, options: BakeOptions) {
+  /** [fit] is how a newly added clip fills the screen. */
+  fun startClip(pending: PendingClip, options: BakeOptions, fit: Fit) {
     pendingClip.value = null
     val label = "Preparing ${pending.media?.label ?: pending.reprepare?.label ?: "clip"}"
     jobs.start(label) { progress ->
@@ -134,13 +136,20 @@ class MediaActions(
       val asset =
         if (pending.reprepare != null) importer.reprepare(pending.reprepare, options, onProgress)
         else importer.importClip(pending.media!!, options, onProgress)
-      attach(asset, pending.targetLayerId, keepCrop = pending.reprepare != null)
+      val again = pending.reprepare != null
+      attach(asset, pending.targetLayerId, fit = fit.takeIf { !again }, keepCrop = again, needsFps = if (options.smooth && asset.prep?.fromGif == false) 60 else 0)
     }
   }
 
-  /** Puts [asset] into the layer (or a new layer on top of the current scene). */
-  private fun attach(asset: Asset, targetLayerId: String?, fit: Fit? = null, scale: Float? = null, keepCrop: Boolean = false) {
+  /**
+   * Puts [asset] into the layer (or a new layer on top of the current scene). [needsFps]: the wallpaper must draw at
+   * least this often to show every frame of it.
+   */
+  private fun attach(
+    asset: Asset, targetLayerId: String?, fit: Fit? = null, scale: Float? = null, keepCrop: Boolean = false, needsFps: Int = 0,
+  ) {
     val p = editor.project.value ?: return
+    fun showEveryFrame(q: Project) = if (q.settings.fpsCap >= needsFps) q else q.copy(settings = q.settings.copy(fpsCap = needsFps))
     if (targetLayerId == null || p.scenes.none { s -> s.layers.any { it.id == targetLayerId } }) {
       val layer = Layer(
         id = Ids.new("l"),
@@ -150,10 +159,10 @@ class MediaActions(
         transform = Transform(scale = scale ?: 1f),
         edges = EdgeMode.MIRROR,
       )
-      return editor.addLayers(listOf(layer), listOf(asset))
+      return editor.addLayers(listOf(layer), listOf(asset), alsoChange = ::showEveryFrame)
     }
     editor.edit(null) { q ->
-      q.copy(
+      showEveryFrame(q).copy(
         assets = q.assets + asset,
         scenes = q.scenes.map { s ->
           s.copy(

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -143,6 +144,7 @@ fun LayersPanel(
   pick: (String?) -> Unit,
   pickDepth: () -> Unit,
   onEdit: () -> Unit,
+  onFilters: () -> Unit,
   onLife: (String) -> Unit,
 ) {
   if (scene == null) return
@@ -254,6 +256,9 @@ fun LayersPanel(
     if (selected) {
       FlowRow(Modifier.padding(start = 56.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         AssistChip(onClick = onEdit, label = { Text("Edit") }, leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
+        if (layer.type == LayerType.MEDIA && layer.assetId != null) {
+          AssistChip(onClick = onFilters, label = { Text("Filters") }, leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(16.dp)) })
+        }
         if (project.asset(layer.assetId)?.kind == AssetKind.IMAGE) {
           AssistChip(
             onClick = { photos.open(layer.id) }, label = { Text("Edit photo") },
@@ -449,12 +454,15 @@ fun EditPanel(
   }
 }
 
-private fun fitLabel(f: Fit) = when (f) {
-  Fit.COVER -> "Fill"
-  Fit.CONTAIN -> "Show all"
+internal fun fitLabel(f: Fit) = when (f) {
+  Fit.COVER -> "Fill, cut the edges"
+  Fit.CONTAIN -> "Show all, plain edges"
   Fit.STRETCH -> "Squash to fit"
   Fit.BLUR_FILL -> "Show all, blurred edges"
 }
+
+/** Showing everything comes first. */
+private val FITS = listOf(Fit.BLUR_FILL, Fit.COVER, Fit.STRETCH, Fit.CONTAIN)
 
 @Composable
 private fun MediaSection(
@@ -508,7 +516,7 @@ private fun MediaSection(
     })
   }
   SectionTitle("Fit", help = Help.FIT)
-  ChipRow(Fit.entries, layer.fit, ::fitLabel, { f -> editor.updateLayer(id, null) { it.copy(fit = f) } })
+  ChipRow(FITS, layer.fit, ::fitLabel, { f -> editor.updateLayer(id, null) { it.copy(fit = f) } })
   if (layer.fit == Fit.COVER) {
     SectionTitle("When it moves", help = Help.EDGES)
     ChipRow(
@@ -569,6 +577,10 @@ private fun TransformSection(editor: ProjectEditor, layer: Layer, all: Boolean) 
 
 private val EFFECT_PRESETS: List<Pair<String, Effects>> = listOf(
   "None" to Effects(),
+  "Vivid" to Effects(contrast = 1.12f, saturation = 1.4f, brightness = 0.03f),
+  "Warm" to Effects(temperature = 0.45f, saturation = 1.15f),
+  "Cool" to Effects(temperature = -0.45f, saturation = 1.05f, contrast = 1.05f),
+  "Golden hour" to Effects(temperature = 0.7f, saturation = 1.25f, contrast = 1.05f, brightness = 0.04f, vignette = 0.2f),
   "Cinematic" to Effects(contrast = 1.15f, saturation = 0.85f, vignette = 0.45f, grain = 0.12f),
   "Vintage" to Effects(saturation = 0.7f, tintColor = 0xFFC08A4C.toInt(), tintAmount = 0.35f, grain = 0.25f, vignette = 0.5f),
   "Dreamy" to Effects(blur = 0.12f, brightness = 0.08f, saturation = 1.2f, tintColor = 0xFFFF8FB1.toInt(), tintAmount = 0.15f),
@@ -584,7 +596,7 @@ private val EFFECT_PRESETS: List<Pair<String, Effects>> = listOf(
 fun EffectsPanel(editor: ProjectEditor, layer: Layer?, all: Boolean) {
   if (layer == null) return NoLayer()
   if (layer.type == LayerType.GRADIENT || layer.type == LayerType.PARTICLES) {
-    Hint("Effects work on photos, videos and text. Gradients and particles have their own settings in Edit.")
+    Hint("Filters work on photos, videos and text. Gradients and particles have their own settings in Edit.")
     return
   }
   val id = layer.id
@@ -596,9 +608,13 @@ fun EffectsPanel(editor: ProjectEditor, layer: Layer?, all: Boolean) {
   fun set(key: String, f: (Effects) -> Effects) = editor.updateLayer(id, key) { it.copy(effects = f(it.effects)) }
   SectionTitle("Light and colour")
   LabeledSlider("Brightness", e.brightness, -1f..1f, { v -> set("br") { it.copy(brightness = v) } }, format = ::signedPercent, help = Help.BRIGHTNESS)
-  if (all) LabeledSlider("Contrast", e.contrast, 0f..2f, { v -> set("co") { it.copy(contrast = v) } }, format = ::vsNormal, help = Help.CONTRAST)
-  if (all) LabeledSlider("Saturation", e.saturation, 0f..2f, { v -> set("sa") { it.copy(saturation = v) } }, format = ::vsNormal, help = Help.SATURATION)
-  if (all) LabeledSlider("Hue", e.hue, -180f..180f, { v -> set("hu") { it.copy(hue = v) } }, format = { "${it.roundToInt()}°" }, help = Help.HUE)
+  LabeledSlider("Contrast", e.contrast, 0f..2f, { v -> set("co") { it.copy(contrast = v) } }, format = ::vsNormal, help = Help.CONTRAST)
+  LabeledSlider("Saturation", e.saturation, 0f..2f, { v -> set("sa") { it.copy(saturation = v) } }, format = ::vsNormal, help = Help.SATURATION)
+  LabeledSlider(
+    "Temperature", e.temperature, -1f..1f, { v -> set("te") { it.copy(temperature = if (abs(v) < 0.02f) 0f else v) } },
+    format = { if (it == 0f) "Normal" else "${if (it > 0f) "Warm" else "Cool"} ${percent(abs(it))}" }, help = Help.TEMPERATURE,
+  )
+  LabeledSlider("Hue", e.hue, -180f..180f, { v -> set("hu") { it.copy(hue = v) } }, format = { "${it.roundToInt()}°" }, help = Help.HUE)
   if (all) Row(verticalAlignment = Alignment.CenterVertically) {
     LabeledSlider("Tint", e.tintAmount, 0f..1f, { v -> set("ti") { it.copy(tintAmount = v) } }, Modifier.weight(1f), format = ::percent, help = Help.TINT)
     Spacer(Modifier.width(10.dp))
@@ -635,7 +651,7 @@ fun EffectsPanel(editor: ProjectEditor, layer: Layer?, all: Boolean) {
       { v -> editor.updateLayer(id, null) { it.copy(effects = it.effects.copy(shadowFollowsTilt = v)) } }, help = Help.SHADOW_TILT,
     )
   }
-  OutlinedButton(onClick = { editor.updateLayer(id, null) { it.copy(effects = Effects()) } }, modifier = Modifier.padding(top = 8.dp)) { Text("Reset effects") }
+  OutlinedButton(onClick = { editor.updateLayer(id, null) { it.copy(effects = Effects()) } }, modifier = Modifier.padding(top = 8.dp)) { Text("Reset filters") }
   if (outlinePicker) {
     ColorPickerDialog(e.outlineColor, onDismiss = { outlinePicker = false }, onPick = { c ->
       set("oc") { it.copy(outlineColor = c, outline = if (it.outline == 0f) 0.3f else it.outline) }

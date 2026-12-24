@@ -141,11 +141,12 @@ class ProjectEditor(
   /** Adds [layers] on top of a scene together with the media they show, as one undo step. Selects [select]. */
   fun addLayers(
     layers: List<Layer>, assets: List<Asset> = emptyList(), sceneId: String? = currentScene?.id, select: Layer = layers.last(),
+    alsoChange: (Project) -> Project = { it },
   ) {
     val before = project.value ?: return
     if (sceneId == null || before.scene(sceneId) == null) return
     edit(null) { p ->
-      p.copy(assets = p.assets + assets, scenes = p.scenes.map { if (it.id == sceneId) it.copy(layers = it.layers + layers) else it })
+      alsoChange(p.copy(assets = p.assets + assets, scenes = p.scenes.map { if (it.id == sceneId) it.copy(layers = it.layers + layers) else it }))
     }
     selectedLayerId.value = select.id
     fun videos(p: Project?) = p?.scene(sceneId)?.layers.orEmpty().count { p?.asset(it.assetId)?.kind == AssetKind.VIDEO }

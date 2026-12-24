@@ -55,12 +55,13 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The video's picture in the middle of the clip, where it is least likely to be black. */
-private fun middleFrame(file: File, durationMs: Long): ImageBitmap? {
+/** A picture from early in the clip, but past its very start, which may be black. */
+private fun earlyFrame(file: File, durationMs: Long): ImageBitmap? {
   val r = MediaMetadataRetriever()
   return try {
     r.setDataSource(file.path)
-    r.getScaledFrameAtTime(durationMs * 500, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1024, 1024)?.asImageBitmap()
+    // Past a fade-in, but near the start: prepared clips have one full picture, so a later moment takes long to reach.
+    r.getScaledFrameAtTime(minOf(durationMs / 2, 1000L) * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 1024, 1024)?.asImageBitmap()
   } catch (e: RuntimeException) {
     Log.w("LwmApp", "No picture to crop on for ${file.name}, showing an empty frame", e)
     null
@@ -78,7 +79,7 @@ fun CropDialog(asset: Asset, file: File, initial: Crop, onDismiss: () -> Unit, o
   val picture = asset.width.toFloat() / asset.height.coerceAtLeast(1)
   var crop by remember { mutableStateOf(initial) }
   var shape by remember { mutableStateOf(shapes[0]) }
-  val frame by produceState<ImageBitmap?>(null, file.path) { value = withContext(Dispatchers.IO) { middleFrame(file, asset.durationMs) } }
+  val frame by produceState<ImageBitmap?>(null, file.path) { value = withContext(Dispatchers.IO) { earlyFrame(file, asset.durationMs) } }
 
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {

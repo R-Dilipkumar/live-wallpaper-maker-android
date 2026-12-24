@@ -1,11 +1,19 @@
 package io.github.rdilipkumar.livewallpapermaker.engine
 
+import android.graphics.Bitmap
+import android.media.MediaExtractor
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.BakeOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.LoopBaker
+import io.github.rdilipkumar.livewallpapermaker.engine.creator.MotionFrames
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.Remuxer
+import io.github.rdilipkumar.livewallpapermaker.engine.gl.EglCore
+import io.github.rdilipkumar.livewallpapermaker.engine.gl.Fbo
+import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
+import io.github.rdilipkumar.livewallpapermaker.engine.render.Painter
+import io.github.rdilipkumar.livewallpapermaker.engine.render.Target
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -147,7 +155,8 @@ class BakerDeviceTest {
     val (file, info) = bake("portrait_rot90.mp4", BakeOptions(loop = LoopStyle.PING_PONG, loopWindowMs = 600), out = "turn.mp4")
     val step = 1_000_000L / 30
     val seam = TestFiles.diff(TestFiles.frameAt(file, info.durationMs * 1000), TestFiles.frameAt(file, 0))
-    val middleUs = info.durationMs * 500
+    // The last frame starts one step before the clip ends, so the turn is half a step later than half of its start.
+    val middleUs = (info.durationMs * 1000 + step) / 2
     val turn = TestFiles.diff(TestFiles.frameAt(file, middleUs), TestFiles.frameAt(file, middleUs + step))
     val moving = TestFiles.diff(TestFiles.frameAt(file, middleUs / 2), TestFiles.frameAt(file, middleUs / 2 + step))
     assertTrue("seam $seam, turn $turn, normal movement $moving", seam <= moving + 1.0 && turn <= moving + 1.0)
@@ -158,10 +167,117 @@ class BakerDeviceTest {
   }
 
   @Test
-  fun smoothVideoHasBlendedFramesInBetween() {
+  fun extraFramesKeepTheLengthAndDoubleTheFrames() {
     val (_, plain) = bake("portrait_rot90.mp4", BakeOptions(loop = LoopStyle.NONE), out = "plain.mp4")
-    val (_, smooth) = bake("portrait_rot90.mp4", BakeOptions(loop = LoopStyle.NONE, smooth = true), out = "smoothvid.mp4")
+    val (smoothFile, smooth) = bake("portrait_rot90.mp4", BakeOptions(loop = LoopStyle.NONE, smooth = true), out = "smoothvid.mp4")
     assertTrue("${plain.frames} -> ${smooth.frames}", smooth.frames > plain.frames * 1.8)
     assertTrue("same length: ${plain.durationMs} and ${smooth.durationMs}", kotlin.math.abs(plain.durationMs - smooth.durationMs) < 60)
+    assertEquals("more than one full picture makes detail pulse", 1, fullPictures(smoothFile))
+  }
+
+  private fun fullPictures(file: File): Int {
+    val ex = MediaExtractor()
+    try {
+      ex.setDataSource(file.path)
+      ex.selectTrack(0)
+      var count = 0
+      do if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) count++ while (ex.advance())
+      return count
+    } finally {
+      ex.release()
+    }
+  }
+
+  /** Fine detail moving by half pixels blurs most when two pictures are mixed; new frames must not look softer. */
+  @Test
+  fun newFramesAreAsSharpAsRealOnes() {
+    val w = 480
+    val h = 640
+    val random = java.util.Random(7)
+    val noise = IntArray((w + 40) * h) { 60 + random.nextInt(120) }
+    fun soft(x: Int, y: Int) = (noise[y * (w + 40) + x] + noise[y * (w + 40) + x + 1] + noise[minOf(y + 1, h - 1) * (w + 40) + x]) / 3
+    fun scene(shift: Int) = IntArray(w * h) { i -> soft(i % w + 20 - shift, i / w).let { v -> (0xFF shl 24) or (v shl 16) or (v shl 8) or v } }
+    fun detail(px: IntArray): Double {
+      var sum = 0L
+      for (y in 40 until h - 40) for (x in 40 until w - 40) sum += kotlin.math.abs((px[y * w + x] and 255) - (px[y * w + x + 1] and 255))
+      return sum.toDouble()
+    }
+    val egl = EglCore()
+    val pbuffer = egl.createPbuffer(1, 1)
+    egl.makeCurrent(pbuffer)
+    val painter = Painter()
+    fun upload(px: IntArray) = Fbo(w, h, mipmap = true).also { f ->
+      val tex = Gl.uploadBitmap(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888))
+      painter.use(Target(f, w, h))
+      painter.copyFull(tex, false, Gl.FLIP_V)
+      f.generateMipmaps()
+    }
+    val motion = MotionFrames(painter, w, h)
+    val a = upload(scene(0))
+    val b = upload(scene(7))
+    val out = Fbo(w, h)
+    motion.follow(a, b)
+    for (t in listOf(0.1f, 0.3f, 0.5f)) {
+      motion.draw(a, b, t, out)
+      out.bind()
+      val got = IntArray(w * h).also { Gl.readPixels(w, h).getPixels(it, 0, w, 0, 0, w, h) }
+      val kept = detail(got) / detail(scene(0))
+      assertTrue("at $t the new frame has ${(kept * 100).toInt()}% of the detail", kept in 0.88..1.12)
+    }
+    motion.release()
+    painter.release()
+    egl.release()
+  }
+
+  /**
+   * A textured square moves 40 px between two frames. Halfway, the new frame must show it halfway and sharp, not twice
+   * and faint, while a still bar in front of it stays where it is.
+   */
+  @Test
+  fun aNewFrameShowsThingsHalfwayAndLeavesStillPartsAlone() {
+    val w = 480
+    val h = 640
+    fun scene(shift: Int) = IntArray(w * h) { i ->
+      val x = i % w
+      val y = i / w
+      val gx = x - 120 - shift
+      val gy = y - 200
+      val grey = { v: Int -> (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+      when {
+        y in 300..309 && x in 60..420 -> grey(255)
+        gx in 0 until 200 && gy in 0 until 200 -> grey(40 + (gx / 14 * 7 + gy / 14 * 11) * 23 % 150)
+        else -> grey(20 + (x / 24 * 5 + y / 24 * 3) * 7 % 24)
+      }
+    }
+    val egl = EglCore()
+    val pbuffer = egl.createPbuffer(1, 1)
+    egl.makeCurrent(pbuffer)
+    val painter = Painter()
+    fun upload(px: IntArray) = Fbo(w, h, mipmap = true).also { f ->
+      val tex = Gl.uploadBitmap(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888))
+      painter.use(Target(f, w, h))
+      painter.copyFull(tex, false, Gl.FLIP_V)
+      f.generateMipmaps()
+    }
+    val motion = MotionFrames(painter, w, h)
+    val a = upload(scene(0))
+    val b = upload(scene(40))
+    val out = Fbo(w, h)
+    motion.follow(a, b)
+    for ((t, shift) in listOf(0.5f to 20, 0.25f to 10)) {
+      motion.draw(a, b, t, out)
+      out.bind()
+      val bmp = Gl.readPixels(w, h)
+      val got = IntArray(w * h).also { bmp.getPixels(it, 0, w, 0, 0, w, h) }
+      val want = scene(shift)
+      val both = scene(0).zip(scene(40)) { p, q -> ((p and 255) * (1 - t) + (q and 255) * t).toInt() }
+      fun wrong(value: (Int) -> Int) = want.indices.count { kotlin.math.abs(value(it) - (want[it] and 255)) > 25 } * 100f / want.size
+      val made = wrong { got[it] and 255 }
+      val faded = wrong { both[it] }
+      assertTrue("at $t: $made% wrong, fading gives $faded%", made < 3f && made < faded / 3)
+    }
+    motion.release()
+    painter.release()
+    egl.release()
   }
 }

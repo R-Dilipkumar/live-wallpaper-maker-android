@@ -127,6 +127,19 @@ class RendererDeviceTest {
   }
 
   @Test
+  fun grainAndSwipesDoNotWakeAStillPicture() {
+    start(Project("p", scenes = listOf(Scene("s", layers = listOf(solid(0xFF808080).copy(effects = Effects(grain = 0.5f)))))))
+    assertTrue("no first frame", waitFrames(1))
+    Thread.sleep(300)
+    val before = frames.get()
+    for (i in 1..20) {
+      renderer.setSwipe(i / 20f)
+      Thread.sleep(50)
+    }
+    assertTrue("drew ${frames.get() - before} extra frames", frames.get() - before <= 1)
+  }
+
+  @Test
   fun animatedSceneKeepsDrawingAtTheFpsCap() {
     val layer = Layer("p", type = LayerType.PARTICLES, particles = ParticleSpec(count = 200))
     start(Project("p", scenes = listOf(Scene("s", layers = listOf(layer))), settings = PlaybackSettings(fpsCap = 20)))
@@ -307,9 +320,10 @@ class RendererDeviceTest {
     }
     renderer.clearSurface()
     renderer.setSurface(reader.surface, w, h)
+    // Two 60 fps clips, one at double speed, are a lot for an emulator; a pile-up of late pictures draws 3 or 4 a second.
     val before = frames.get()
-    Thread.sleep(1500)
-    assertTrue("drew ${frames.get() - before} frames after coming back", frames.get() - before > 20)
+    waitFrames(before + 32, 5000)
+    assertTrue("drew ${frames.get() - before} frames after coming back", frames.get() - before >= 32)
   }
 
   @Test

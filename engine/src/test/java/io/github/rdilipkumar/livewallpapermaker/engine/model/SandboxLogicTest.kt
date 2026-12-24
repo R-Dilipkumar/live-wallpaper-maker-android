@@ -61,6 +61,17 @@ class SandboxLogicTest {
   }
 
   @Test
+  fun onlySwipeDepthOrASwipeReactionMakesSwipesMatter() {
+    fun project(layer: Layer) = Project("p", scenes = listOf(Scene("s", layers = listOf(layer))))
+    val plain = Layer("l", motion = Motion(tiltDepth = 0.1f))
+    val deep = plain.copy(motion = Motion(swipeDepth = 0.05f))
+    assertEquals(false, SceneLogic.usesSwipe(project(plain)))
+    assertEquals(true, SceneLogic.usesSwipe(project(deep)))
+    assertEquals(false, SceneLogic.usesSwipe(project(deep.copy(visible = false))))
+    assertEquals(true, SceneLogic.usesSwipe(project(plain.copy(reactions = listOf(Reaction(input = ReactInput.SWIPE))))))
+  }
+
+  @Test
   fun newFieldsHaveSafeDefaults() {
     // A 1.2 project file without the sandbox fields still loads, with everything off.
     val json = """{"id":"p","scenes":[{"id":"s","layers":[{"id":"l"}]}]}"""

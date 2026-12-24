@@ -11,9 +11,9 @@ object Help {
 
   // ---- Edit tab ----
   const val LAYER_NAME = "Only for you, to find layers in the list."
-  const val FIT = "How the picture fills the screen.\n• Fill: covers the whole screen, trimming what sticks out. Move or crop it to choose what shows.\n" +
-    "• Show all: shows all of it, with empty bands.\n• Squash to fit: fills the screen exactly, squeezing it if needed.\n" +
-    "• Show all, blurred edges: shows all of it over a blurred copy of itself."
+  const val FIT = "How the picture fills the screen.\n• Show all, blurred edges: the whole picture, with a blurred copy of itself where it doesn't reach.\n" +
+    "• Fill, cut the edges: covers the whole screen and trims what sticks out. Move or crop it to choose what shows.\n" +
+    "• Squash to fit: the whole picture, squeezed to the screen's shape.\n• Show all, plain edges: the whole picture with empty bands."
   const val CROP_CLIP = "Cuts the edges off this video. Drag the corners or sides, or pick a shape. The video itself isn't changed, so you can crop again any time."
   const val PLAYBACK_SPEED = "Plays this video slower or faster. The loop stays seamless."
   const val TRIM_LOOP = "Choose another part of the clip or another way to join its end to its start."
@@ -53,11 +53,12 @@ object Help {
   const val BRIGHTNESS = "Lighter or darker."
   const val CONTRAST = "Bigger or smaller difference between light and dark parts."
   const val SATURATION = "Stronger or weaker colours. 0 is black and white."
+  const val TEMPERATURE = "Warmer adds orange like evening sun, cooler adds blue like shade. The brightness stays the same."
   const val HUE = "Shifts every colour around the colour wheel (blue becomes purple, red becomes orange and so on)."
   const val TINT = "Washes the picture with one colour. Tap the dot to choose it."
   const val BLUR = "Softens the picture. A blurred background makes the layers in front stand out."
   const val VIGNETTE = "Darkens the corners to draw the eye to the middle."
-  const val GRAIN = "Adds moving film grain. It animates, so it uses a little more battery."
+  const val GRAIN = "Adds film grain. It moves along with moving pictures and stays put on still ones."
   const val PIXELATE = "Turns the picture into big square pixels, like an old game."
   const val COLOUR_SPLIT = "Shifts the red and blue parts apart, for a glitchy 3D-glasses look."
   const val WAVE = "Makes the picture ripple like water or heat haze. It animates."
@@ -101,7 +102,7 @@ object Help {
   const val LIVE_DIRECTION = "Which way it flows on the screen. Up suits aura, flames and smoke; sideways suits clouds and rivers."
   const val LIVE_SPEED = "How fast it moves."
   const val LIVE_AMOUNT = "How much it moves. Small is more natural."
-  const val ENERGY = "• Battery saver: 24 frames a second (up to 40 while you tilt or swipe), and once the phone lies still for 20 seconds " +
+  const val ENERGY = "• Battery saver: 30 frames a second (up to 40 while you tilt or swipe), and once the phone lies still for 20 seconds " +
     "the animation rests until you touch, tilt or unlock.\n• Balanced: your Smoothness setting, and smooth 60 while you tilt or swipe.\n" +
     "• Smooth: 60 frames a second for everything.\nStill scenes are only redrawn when something changes. If they use tilt, the motion sensor stays on while you can see them."
 
@@ -154,6 +155,8 @@ object Help {
     "• Zoom dissolve: blends with a little zoom.\n• Fade to black: dips to black between loops.\n• Forward & back: plays forwards, then backwards, so it never has to jump."
   const val BLEND_LENGTH = "How long the end and start blend together. Longer is smoother but uses more of the clip."
   const val SMOOTH_FRAMES = "Blends extra frames in between, so choppy clips move more softly. Fast movement can look slightly doubled."
+  const val EXTRA_FRAMES = "• As filmed: the video's own frames, up to 30 a second.\n• 60 fps, extra frames: looks at how things move from one frame to the next and draws " +
+    "new frames in between. It also evens out videos that stutter. Very fast or tangled movement can still look a little soft."
   const val TURN_LENGTH = "How long the clip takes to slow down before it turns around, and to pick up speed again. Off turns at once."
   const val QUALITY = "720p makes smaller files and uses less battery; 1080p is sharper."
   const val STICKER = "Keeps the GIF's see-through parts, so it can sit on top of other layers like a sticker."

@@ -47,8 +47,10 @@ internal class Graphics(makeSources: () -> SourceStore) {
     egl.releaseSurface(w)
   }
 
-  fun show() {
+  /** [notBeforeNanos] holds the picture back until that moment, so pictures drawn a little early or late still show evenly. */
+  fun show(notBeforeNanos: Long?) {
     val w = window ?: return
+    if (notBeforeNanos != null) egl.setPresentationTime(w, notBeforeNanos)
     check(egl.swap(w)) { "eglSwapBuffers failed: ${eglError()}" }
   }
 

@@ -7,6 +7,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.opengl.Matrix
 import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
@@ -14,6 +16,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import io.github.rdilipkumar.livewallpapermaker.engine.media.videoTrack
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -24,7 +27,7 @@ import kotlin.math.roundToInt
  * counting up, so the decoder never has to be flushed.
  * A decoder that fails (Android can take one away for another app) is started again after a pause that grows
  * with every failure in a row; the last picture stays up meanwhile.
- * Everything runs on the drawing thread except opening the decoder, which the [loader] does.
+ * Everything runs on the drawing thread except opening the decoder, which the [loader] does, and feeding it ([Player]).
  */
 internal class VideoSource(
   private val file: File,
@@ -32,12 +35,81 @@ internal class VideoSource(
   private val loader: SourceLoader,
   private val onFrameAvailable: () -> Unit,
 ) : FrameSource {
-  /** An opened decoder. */
-  private class Player(val codec: MediaCodec, val extractor: MediaExtractor, val width: Int, val height: Int, val firstPts: Long, val frameDur: Long) {
+  private class Picture(val index: Int, val pts: Long)
+
+  /**
+   * An opened decoder. It is fed on a thread of its own: some decoders (MediaTek) ask for many pictures at once, and
+   * filling them on the drawing thread made the wallpaper stutter several times a second.
+   */
+  private class Player(
+    val codec: MediaCodec, private val extractor: MediaExtractor, private val thread: HandlerThread,
+    val width: Int, val height: Int, frameDur: Long,
+  ) : MediaCodec.Callback() {
+    /** Held while a buffer is filled, which can take milliseconds. The drawing thread takes it only to close. */
+    private val feeding = Any()
+    private var closed = false
+    private val decoded = ConcurrentLinkedQueue<Picture>()
+    private val firstPts = max(0L, extractor.sampleTime)
+    private var maxPts = firstPts
+    private var lastPts = -1L
+    private var loopOffset = 0L
+
+    @Volatile var frameDur = frameDur; private set
+    @Volatile var error: Exception? = null; private set
+
+    /** The next picture that hasn't been shown. */
+    fun next(): Picture? = decoded.peek()
+
+    /** Whether the picture after [next] is due as well, so [next] would never be seen. */
+    fun isOutdatedAt(us: Long): Boolean = decoded.iterator().run { hasNext() && next() != null && hasNext() && next().pts <= us }
+
+    fun release(picture: Picture, show: Boolean) {
+      decoded.remove(picture)
+      codec.releaseOutputBuffer(picture.index, show)
+    }
+
+    override fun onInputBufferAvailable(c: MediaCodec, index: Int) = synchronized(feeding) {
+      if (closed) return
+      try {
+        feed(c, index)
+      } catch (e: RuntimeException) { // MediaCodec and MediaExtractor report every decoding error this way
+        error = e
+      }
+    }
+
+    override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+      decoded += Picture(index, info.presentationTimeUs)
+    }
+
+    override fun onError(c: MediaCodec, e: MediaCodec.CodecException) {
+      error = e
+    }
+
+    override fun onOutputFormatChanged(c: MediaCodec, format: MediaFormat) = Unit
+
+    private fun feed(c: MediaCodec, index: Int) {
+      val buf = checkNotNull(c.getInputBuffer(index)) { "The decoder took its buffer back" }
+      var size = extractor.readSampleData(buf, 0)
+      if (size < 0) {
+        loopOffset += (maxPts - firstPts) + frameDur
+        extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        size = extractor.readSampleData(buf, 0)
+        check(size >= 0) { "Nothing left to read after going back to the start" }
+      }
+      val pts = extractor.sampleTime
+      if (pts > maxPts) maxPts = pts
+      if (lastPts >= 0 && pts > lastPts && loopOffset == 0L) frameDur = min(frameDur, max(4_000L, pts - lastPts))
+      lastPts = pts
+      c.queueInputBuffer(index, 0, size, pts - firstPts + loopOffset, 0)
+      extractor.advance()
+    }
+
     fun close() {
+      synchronized(feeding) { closed = true }
       runCatching { codec.stop() } // throws when the decoder is already dead, which is why we may be closing it
       codec.release()
       extractor.release()
+      thread.quitSafely()
     }
   }
 
@@ -74,13 +146,6 @@ internal class VideoSource(
   private var opened: Player? = null
   private var openId = 0
 
-  private val info = MediaCodec.BufferInfo()
-  private var maxPts = 0L
-  private var lastPts = -1L
-  private var loopOffset = 0L
-  private var frameDur = 33_333L
-  private var heldIndex = -1
-  private var heldPts = 0L
   private var skew = 0L
   private var rebase = false
 
@@ -115,6 +180,7 @@ internal class VideoSource(
   private fun createPlayer(): Player {
     val ex = MediaExtractor()
     var codec: MediaCodec? = null
+    var thread: HandlerThread? = null
     try {
       ex.setDataSource(file.path)
       val track = ex.videoTrack()
@@ -125,16 +191,21 @@ internal class VideoSource(
       val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
       val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
       codec = c
-      c.configure(format, surface, null, 0)
-      c.start()
       val w = format.getInteger(MediaFormat.KEY_WIDTH)
       val h = format.getInteger(MediaFormat.KEY_HEIGHT)
       val rotation = if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else 0
       val turned = rotation == 90 || rotation == 270
-      return Player(c, ex, if (turned) h else w, if (turned) w else h, max(0L, ex.sampleTime), frameDuration(format))
+      val feeder = HandlerThread("lwm-feed", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+      thread = feeder
+      val player = Player(c, ex, feeder, if (turned) h else w, if (turned) w else h, frameDuration(format))
+      c.setCallback(player, Handler(feeder.looper))
+      c.configure(format, surface, null, 0)
+      c.start()
+      return player
     } catch (e: Throwable) {
       codec?.release()
       ex.release()
+      thread?.quitSafely()
       throw e
     }
   }
@@ -150,13 +221,8 @@ internal class VideoSource(
     player = p
     width = p.width
     height = p.height
-    frameDur = p.frameDur
-    maxPts = p.firstPts
-    lastPts = -1L
-    loopOffset = 0L
-    heldIndex = -1
     skew = 0L
-    rebase = false
+    rebase = true
     framesSinceStart = 0
   }
 
@@ -169,84 +235,65 @@ internal class VideoSource(
     else Log.e(TAG, "Decoder failed for ${file.name} $failures times in a row, waiting until the wallpaper is shown again", e)
   }
 
-  /** The video's clock is about to jump (its speed changed): carry on from the picture showing now. */
+  /** The video's clock is about to jump (its speed changed): carry on from the next picture. */
   fun clockJumped() {
     rebase = true
   }
 
   /**
-   * Feeds the decoder and shows the frame due at [localUs] (time since this video started).
+   * Shows the frame due at [localUs] (time since this video started).
    * Returns true when a new frame was sent to the texture.
    */
-  fun tick(localUs: Long): Boolean {
+  fun tick(localUs: Long): Boolean = tick(localUs, CATCH_UP_MS)
+
+  private fun tick(localUs: Long, catchUpMs: Long): Boolean {
     val p = player
     if (p == null) {
       if (wanted && !opening && failures in 1 until MAX_FAILURES && SystemClock.uptimeMillis() >= retryAtMs) open()
       return false
     }
     return try {
-      feed(p)
-      showDue(p.codec, localUs)
+      p.error?.let { throw it }
+      showDue(p, localUs, catchUpMs)
     } catch (e: RuntimeException) { // MediaCodec and MediaExtractor report every decoding error this way
       onFailed(e)
       false
     }
   }
 
-  private fun showDue(c: MediaCodec, localUs: Long): Boolean {
+  private fun showDue(p: Player, localUs: Long, catchUpMs: Long): Boolean {
+    val startedMs = SystemClock.uptimeMillis()
     var shown = false
     var now = localUs - skew
+    val frameDur = p.frameDur
     while (true) {
-      if (heldIndex < 0) {
-        val idx = c.dequeueOutputBuffer(info, 0)
-        if (idx < 0) break
-        heldIndex = idx
-        heldPts = info.presentationTimeUs
-      }
+      val picture = p.next() ?: break
       if (rebase) {
+        // Half a frame past the picture's time: small wobbles then never land on the border between two pictures.
         rebase = false
-        skew = localUs - heldPts
-        now = heldPts
+        now = picture.pts + frameDur / 2
+        skew = localUs - now
       }
-      if (heldPts > now) break
-      val lateBy = now - heldPts
+      if (picture.pts > now) break
+      if (SystemClock.uptimeMillis() - startedMs > catchUpMs) {
+        // Racing after the clock would make this frame even later and the next one worse. Let the video slip instead.
+        rebase = true
+        break
+      }
+      val lateBy = now - picture.pts
       val farBehind = lateBy > 600_000L // e.g. after a pause: jump the clock instead of racing
       if (farBehind) {
         skew += lateBy
         now -= lateBy
       }
-      val render = farBehind || lateBy <= 2 * frameDur
-      c.releaseOutputBuffer(heldIndex, render)
-      heldIndex = -1
+      val render = farBehind || !p.isOutdatedAt(now)
+      p.release(picture, render)
       if (render) {
         shown = true
         if (++framesSinceStart == STEADY_FRAMES) failures = 0
       }
     }
     return shown
-  }
-
-  private fun feed(p: Player) {
-    val ex = p.extractor
-    val c = p.codec
-    repeat(MAX_INPUTS_PER_TICK) {
-      val inIdx = c.dequeueInputBuffer(0)
-      if (inIdx < 0) return
-      val buf = c.getInputBuffer(inIdx) ?: return
-      var size = ex.readSampleData(buf, 0)
-      if (size < 0) {
-        loopOffset += (maxPts - p.firstPts) + frameDur
-        ex.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-        size = ex.readSampleData(buf, 0)
-        check(size >= 0) { "Nothing left to read after going back to the start" }
-      }
-      val pts = ex.sampleTime
-      if (pts > maxPts) maxPts = pts
-      if (lastPts >= 0 && pts > lastPts && loopOffset == 0L) frameDur = min(frameDur, max(4_000L, pts - lastPts))
-      lastPts = pts
-      c.queueInputBuffer(inIdx, 0, size, pts - p.firstPts + loopOffset, 0)
-      ex.advance()
-    }
   }
 
   /**
@@ -257,14 +304,14 @@ internal class VideoSource(
     val deadline = SystemClock.uptimeMillis() + timeoutMs
     while (SystemClock.uptimeMillis() < deadline) {
       if (player == null) return false
-      val released = tick(localUs)
+      val released = tick(localUs, Long.MAX_VALUE) // an export has all the time it needs, and must stay exact
       if (released) {
         val wait = SystemClock.uptimeMillis() + 300
         while (!pendingLatch && SystemClock.uptimeMillis() < wait) Thread.sleep(1)
         latch()
       }
       // Caught up once the next decoded frame belongs to the future.
-      if (heldIndex >= 0 && heldPts > localUs - skew) return true
+      if (player?.next()?.let { it.pts > localUs - skew } == true) return true
       if (!released) Thread.sleep(1)
     }
     return false
@@ -289,7 +336,6 @@ internal class VideoSource(
     opening = false
     player?.close()
     player = null
-    heldIndex = -1
   }
 
   /** Frees the decoder but keeps the last picture in the texture. */
@@ -313,6 +359,8 @@ internal class VideoSource(
 
     /** This many pictures without trouble and the earlier failures no longer count. */
     const val STEADY_FRAMES = 30
-    const val MAX_INPUTS_PER_TICK = 16
+
+    /** The most time one frame may spend on overdue pictures. */
+    const val CATCH_UP_MS = 8L
   }
 }

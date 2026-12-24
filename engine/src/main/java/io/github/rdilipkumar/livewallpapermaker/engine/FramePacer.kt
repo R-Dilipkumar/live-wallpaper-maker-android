@@ -14,7 +14,7 @@ internal object FrameRate {
   fun choose(settings: PlaybackSettings, batterySaverOn: Boolean, thermalStatus: Int, interactive: Boolean): Int? {
     val saver = settings.energy == Energy.SAVER
     var fps = when (settings.energy) {
-      Energy.SAVER -> min(settings.fpsCap, 24)
+      Energy.SAVER -> min(settings.fpsCap, 30)
       Energy.BALANCED -> settings.fpsCap
       Energy.SMOOTH -> 60
     }.coerceIn(10, 60)
@@ -48,13 +48,28 @@ internal class FramePacer {
 
   fun drawn(frameNanos: Long, intervalNanos: Long?) {
     val planned = plannedNanos + (intervalNanos ?: 0L)
-    plannedNanos = if (intervalNanos != null && abs(frameNanos - planned) < intervalNanos) planned else frameNanos
+    val off = frameNanos - planned
+    plannedNanos = when {
+      intervalNanos == null || abs(off) >= intervalNanos -> frameNanos
+      abs(off) < LOCK_NANOS -> planned + off / 8 // follow the screen's real rate, which is never exactly 60 or 120
+      else -> planned
+    }
   }
+
+  /** When the picture drawn last should appear: a fixed time after it was planned, however long drawing took. */
+  fun showAtNanos(): Long = plannedNanos + SHOW_AFTER_NANOS
 
   companion object {
     const val SECOND = 1_000_000_000L
 
     /** A refresh this much before the planned time still counts, because refreshes don't land exactly on it. */
     const val EARLY_NANOS = 4_000_000L
+    private const val LOCK_NANOS = 2_000_000L
+
+    /**
+     * Two refreshes at 60 Hz (four at 120), minus a margin so the wanted refresh is never missed by a hair. With only
+     * one, a picture that took a few milliseconds longer to draw came one refresh late.
+     */
+    private const val SHOW_AFTER_NANOS = 31_000_000L
   }
 }

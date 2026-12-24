@@ -27,9 +27,9 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
   init {
     val format = MediaFormat.createVideoFormat(MIME, width, height).apply {
       setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-      setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+      setInteger(MediaFormat.KEY_BIT_RATE, codec.codecInfo.getCapabilitiesForType(MIME).videoCapabilities.bitrateRange.clamp(bitrate))
       setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, FULL_PICTURE_EVERY_SEC)
     }
     try {
       codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -160,8 +160,14 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
       return if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createEncoderByType(MIME)
     }
 
+    /**
+     * One full picture per loop. Every full picture is a little sharper or softer than the ones around it, so having
+     * one each second made fine detail pulse once a second.
+     */
+    private const val FULL_PICTURE_EVERY_SEC = 60
+
     fun round16(v: Float): Int = max(16, (v / 16f).roundToInt() * 16)
 
-    fun bitrateFor(w: Int, h: Int, fps: Int): Int = (w.toLong() * h * fps * 0.12).toLong().coerceIn(1_500_000L, 14_000_000L).toInt()
+    fun bitrateFor(w: Int, h: Int, fps: Int): Int = (w.toLong() * h * fps * 0.16).toLong().coerceIn(1_500_000L, 24_000_000L).toInt()
   }
 }

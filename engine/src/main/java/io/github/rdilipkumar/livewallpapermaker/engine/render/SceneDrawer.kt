@@ -56,8 +56,8 @@ internal class SceneDrawer(private val painter: Painter, private val sources: So
     if (layer.fit == Fit.BLUR_FILL) {
       val bgLayer = layer.copy(fit = Fit.COVER, transform = Transform(opacity = layer.transform.opacity))
       val bgPose = Geometry.pose(bgLayer, cw, ch, w, h, input)
-      val tex = blurred("${scene.id}/${layer.id}#bg", src, 0.85f)
-      painter.drawTexture(tex, false, cropped(Gl.IDENTITY, layer), bgPose, layer.effects, input.timeSec, layer.blend, extraBrightness = -0.18f)
+      val tex = blurred("${scene.id}/${layer.id}#bg", src, 0.85f, every = BAND_BLUR_EVERY)
+      painter.drawTexture(tex, false, cropped(Gl.IDENTITY, layer), bgPose, layer.effects, input.timeSec, layer.blend, extraBrightness = -0.05f)
     }
     val pose = Geometry.pose(layer, cw, ch, w, h, input)
     drawSource("${scene.id}/${layer.id}", src, layer, pose, input, Geometry.edgeExtension(layer, pose, w, h), sources.live(scene, layer))
@@ -96,14 +96,20 @@ internal class SceneDrawer(private val painter: Painter, private val sources: So
     return cropMatrix
   }
 
-  private fun blurred(key: String, src: FrameSource, amount: Float): Int {
+  /** [every]: a moving picture is blurred again only after this many new frames. */
+  private fun blurred(key: String, src: FrameSource, amount: Float, every: Int = 1): Int {
     val cache = blurCaches.getOrPut(key) { BlurCache() }
-    if (cache.texture == 0 || cache.sourceFrame != src.frameCounter || cache.amount != amount) {
+    if (cache.texture == 0 || src.frameCounter - cache.sourceFrame >= every || src.frameCounter < cache.sourceFrame || cache.amount != amount) {
       cache.texture = painter.blurInto(cache, src.texture, src.oes, src.texMatrix, src.width, src.height, amount)
       cache.sourceFrame = src.frameCounter
       cache.amount = amount
     }
     return cache.texture
+  }
+
+  private companion object {
+    /** The bands around a whole picture are too soft for anyone to see them lag by two frames. */
+    const val BAND_BLUR_EVERY = 3
   }
 
   /** Frees blur buffers of layers that are no longer on screen. */

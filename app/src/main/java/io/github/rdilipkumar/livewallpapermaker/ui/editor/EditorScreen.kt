@@ -127,7 +127,7 @@ class PreviewSim {
   var tilt by mutableStateOf<Float?>(null)
 }
 
-enum class EditorTab(val label: String) { LAYERS("Layers"), EDIT("Edit"), EFFECTS("Effects"), MOTION("Motion"), SCENES("Scenes"), WALLPAPER("Wallpaper") }
+enum class EditorTab(val label: String) { LAYERS("Layers"), EDIT("Edit"), EFFECTS("Filters"), MOTION("Motion"), SCENES("Scenes"), WALLPAPER("Wallpaper") }
 
 /** While editing, scenes stay where the user put them: no timers, time windows or intros (unless "Play as wallpaper"). */
 private fun Project.forEditing(): Project = copy(
@@ -450,7 +450,7 @@ private fun EditorTabs(
       when (ui.tab) {
         EditorTab.LAYERS -> LayersPanel(
           editor, vm.photos, vm.repo.storage, project, scene, layerId, pickers.media, pickers.depthPhoto,
-          onEdit = { ui.tab = EditorTab.EDIT }, onLife = onLife,
+          onEdit = { ui.tab = EditorTab.EDIT }, onFilters = { ui.tab = EditorTab.EFFECTS }, onLife = onLife,
         )
         EditorTab.EDIT -> EditPanel(editor, vm.media, vm.photos, project, layer, pickers.media, pickers.font, all)
         EditorTab.EFFECTS -> EffectsPanel(editor, layer, all)

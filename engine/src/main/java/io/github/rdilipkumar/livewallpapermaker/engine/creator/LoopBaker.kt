@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.HandlerThread
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.EglCore
+import io.github.rdilipkumar.livewallpapermaker.engine.gl.Fbo
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import io.github.rdilipkumar.livewallpapermaker.engine.model.BlendMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
@@ -15,6 +16,8 @@ import io.github.rdilipkumar.livewallpapermaker.engine.render.Target
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CancellationException
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -27,7 +30,7 @@ data class BakeOptions(
   val loopWindowMs: Int = 500,
   val maxShortSide: Int = 1080,
   val maxFps: Int = 30,
-  /** Blends in-between frames, for softer motion. Videos also get up to twice their frame rate. */
+  /** Extra frames, for smoother motion: videos get new ones up to 60 fps that follow the movement; GIFs are faded. */
   val smooth: Boolean = false,
 )
 
@@ -44,7 +47,11 @@ data class BakeResult(val width: Int, val height: Int, val durationMs: Long, val
 object LoopBaker {
   /** Ping-pong keeps every frame on disk for the way back, so it is limited to this length. */
   const val PING_PONG_MAX_MS = 15_000L
-  private const val SMOOTH_FPS = 60f
+  private const val SMOOTH_FPS = 60
+
+  /** Long side of the copies compared when looking for repeated frames, and its share of the progress bar. */
+  private const val LOOK_SIDE = 128f
+  private const val LOOKING_SHARE = 0.1f
 
   /** A saved JPEG frame, measured at 0.3 bytes per pixel for a detailed 1080p clip, with some room. */
   private const val SAVED_BYTES_PER_PIXEL = 0.45f
@@ -88,7 +95,7 @@ object LoopBaker {
       val durationUs = if (pingPong) min(main.durationUs, PING_PONG_MAX_MS * 1000) else main.durationUs
       val sourceFps = if (main.fps > 0) main.fps else 30f
       val softer = options.smooth && !isGif // a GIF already comes blended, at 30 fps
-      val fps = min(if (softer) SMOOTH_FPS else options.maxFps.toFloat(), if (softer) sourceFps * 2 else sourceFps).roundToInt().coerceIn(5, 60)
+      val fps = if (softer) SMOOTH_FPS else min(options.maxFps.toFloat(), sourceFps).roundToInt().coerceIn(5, 60)
       val timeline = LoopTimeline(durationUs, fps, options.loop, options.loopWindowMs * 1000L)
       val step = timeline.stepUs
 
@@ -107,13 +114,23 @@ object LoopBaker {
 
       var written = 0
       val expected = timeline.frames + timeline.framesBack
-      // Slowing down before a turn needs in-between frames, or the slow part would stutter.
-      val blend = softer || (pingPong && options.loopWindowMs > 0)
-      fun reader(source: BakeSource) = ClipReader(source, painter, outW, outH, blend).also { readers += it }
+      val turnsSlowly = pingPong && options.loopWindowMs > 0
+      val inBetween = when {
+        softer || (turnsSlowly && !isGif) -> InBetween.MOTION
+        turnsSlowly -> InBetween.FADE // drawn GIFs have flat colours and hard jumps; there is little movement to follow
+        else -> InBetween.NEAREST
+      }
+      // Without extra frames only the slow turns need new ones; the rest shows the frames as they were filmed.
+      val snap = if (softer) 0.04f else 0.25f
 
       fun checkCancel() {
         if (isCancelled()) throw CancellationException("Cancelled")
       }
+      egl.makeCurrent(encSurface)
+      val rhythm =
+        if (inBetween == InBetween.MOTION) rhythmOf(open(), painter, durationUs, ::checkCancel) { onProgress(it * LOOKING_SHARE) } else null
+      val progressFrom = if (rhythm != null) LOOKING_SHARE else 0f
+      fun reader(source: BakeSource) = ClipReader(source, painter, outW, outH, inBetween, snap, rhythm).also { readers += it }
 
       /** Draws via [drawBody] and sends the frame to the encoder at grid slot [k]. */
       fun emit(k: Int, drawBody: () -> Unit) {
@@ -125,7 +142,7 @@ object LoopBaker {
         if (!egl.swap(encSurface)) throw IOException("The video encoder refused a picture")
         enc.drain(false)
         written++
-        if (k % 4 == 0) onProgress((k.toFloat() / expected).coerceAtMost(0.99f))
+        if (k % 4 == 0) onProgress((progressFrom + (1f - progressFrom) * k / expected).coerceAtMost(0.99f))
       }
 
       val clip = reader(main)
@@ -193,5 +210,42 @@ object LoopBaker {
       cbThread.quitSafely()
       tempDir.deleteRecursively()
     }
+  }
+
+  /** Looks through the whole clip once for repeated frames and changes of shot. */
+  private fun rhythmOf(source: BakeSource, painter: Painter, durationUs: Long, checkCancel: () -> Unit, onProgress: (Float) -> Unit): FrameRhythm {
+    val small = LOOK_SIDE / max(source.width, source.height)
+    val w = max(8, (source.width * small).roundToInt())
+    val h = max(8, (source.height * small).roundToInt())
+    val look = Fbo(w, h)
+    val times = ArrayList<Long>()
+    val changes = ArrayList<Float>()
+    var last = IntArray(0)
+    try {
+      while (true) {
+        checkCancel()
+        val t = source.next()
+        if (t < 0 || t >= durationUs) break
+        painter.use(Target(look, w, h))
+        painter.copyFull(source.texture, source.oes, source.texMatrix)
+        val bmp = Gl.readPixels(w, h)
+        val px = IntArray(w * h).also { bmp.getPixels(it, 0, w, 0, 0, w, h) }
+        bmp.recycle()
+        times += t
+        changes += if (last.isEmpty()) 0f else change(last, px)
+        last = px
+        if (times.size % 10 == 0) onProgress((t.toFloat() / durationUs).coerceAtMost(1f))
+      }
+    } finally {
+      look.release()
+    }
+    return FrameRhythm.of(times.toLongArray(), changes.toFloatArray(), durationUs)
+  }
+
+  /** Average difference per colour, 0..255. */
+  private fun change(a: IntArray, b: IntArray): Float {
+    var sum = 0L
+    for (i in a.indices) for (shift in 0..16 step 8) sum += abs((a[i] shr shift and 0xFF) - (b[i] shr shift and 0xFF))
+    return sum / (a.size * 3f)
   }
 }

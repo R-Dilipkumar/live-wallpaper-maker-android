@@ -48,6 +48,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.creator.BakeOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.GifStreamDecoder
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.LoopBaker
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.Remuxer
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
 import io.github.rdilipkumar.livewallpapermaker.ui.ChipRow
 import io.github.rdilipkumar.livewallpapermaker.ui.Help
@@ -61,6 +62,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** Clips up to this long are taken whole; from longer ones, the opening. */
+private const val DEFAULT_CLIP_MS = 30_000L
+
+/** The whole clip first: nothing is cut off unless the user asks for it. */
+private val CLIP_FITS = listOf(Fit.BLUR_FILL, Fit.COVER, Fit.STRETCH, Fit.CONTAIN)
 
 /** In the order they are offered: the two that suit most clips first. */
 private val LOOPS = listOf(LoopStyle.CROSSFADE, LoopStyle.PING_PONG, LoopStyle.ZOOM_DISSOLVE, LoopStyle.FADE_BLACK, LoopStyle.NONE)
@@ -125,7 +132,7 @@ fun ImportSheet(actions: MediaActions, pending: PendingClip) {
   var end by remember { mutableFloatStateOf(prep?.trimEndMs?.takeIf { it > 0 }?.toFloat() ?: 0f) }
   LaunchedEffect(durationMs) {
     if (durationMs > 0) {
-      if (end <= 0f || end > durationMs) end = minOf(durationMs, if (isGif) durationMs else 10_000L).toFloat()
+      if (end <= 0f || end > durationMs) end = minOf(durationMs, if (isGif) durationMs else DEFAULT_CLIP_MS).toFloat()
       if (start >= end) start = 0f
     }
   }
@@ -133,6 +140,7 @@ fun ImportSheet(actions: MediaActions, pending: PendingClip) {
   var window by remember { mutableIntStateOf(prep?.loopWindowMs ?: 600) }
   var quality by remember { mutableIntStateOf(1080) }
   var smooth by remember { mutableStateOf(prep?.smooth ?: false) }
+  var fit by remember { mutableStateOf(Fit.BLUR_FILL) }
   val gif = media as? PickedMedia.Gif
   var asSticker by remember { mutableStateOf(gif?.transparent == true) }
   val motion = (media as? PickedMedia.Video)?.stillUri != null
@@ -243,12 +251,20 @@ fun ImportSheet(actions: MediaActions, pending: PendingClip) {
           format = { "%.1f s".format(it / 1000f) }, help = Help.BLEND_LENGTH,
         )
       }
-      SwitchRow(
-        "Smooth between frames", smooth, { smooth = it },
-        if (isGif) "Softer motion for choppy GIFs (adds slight ghosting)" else "Blends extra frames in between (adds slight ghosting to fast motion)",
-        help = Help.SMOOTH_FRAMES,
-      )
-      if (smooth && !isGif) Hint("To see it in full, set Wallpaper > All options > Smoothness to 60 fps. That uses more battery.")
+      if (isGif) {
+        SwitchRow("Smooth between frames", smooth, { smooth = it }, "Softer motion for choppy GIFs (adds slight ghosting)", help = Help.SMOOTH_FRAMES)
+      } else {
+        SectionTitle("Smoothness", help = Help.EXTRA_FRAMES)
+        ChipRow(listOf(false, true), smooth, { if (it) "60 fps, extra frames" else "As filmed" }, { smooth = it })
+        Hint(
+          if (smooth) "Follows the movement and draws new frames in between, so everything flows. Takes longer to prepare and uses more battery."
+          else "Keeps the video's own frames. Quicker to prepare and easier on the battery.",
+        )
+      }
+      if (pending.reprepare == null) {
+        SectionTitle("On screen", help = Help.FIT)
+        ChipRow(CLIP_FITS, fit, ::fitLabel, { fit = it })
+      }
       SectionTitle("Quality", help = Help.QUALITY)
       ChipRow(listOf(720, 1080), quality, { if (it == 720) "720p · smaller" else "1080p · sharper" }, { quality = it })
       }
@@ -271,6 +287,7 @@ fun ImportSheet(actions: MediaActions, pending: PendingClip) {
                 maxShortSide = quality,
                 smooth = smooth,
               ),
+              fit,
             )
           },
           enabled = durationMs > 0,

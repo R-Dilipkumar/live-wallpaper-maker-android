@@ -253,6 +253,7 @@ data class Effects(
   val contrast: Float = 1f, // 0..2
   val saturation: Float = 1f, // 0..2
   val hue: Float = 0f, // -180..180 degrees
+  val temperature: Float = 0f, // -1 (cool, blue) .. 1 (warm, orange)
   val tintColor: Int = 0xFFFF9800.toInt(),
   val tintAmount: Float = 0f, // 0..1
   val vignette: Float = 0f, // 0..1
@@ -272,7 +273,8 @@ data class Effects(
   /** The shadow slides opposite to the tilt, as if a light hangs above the phone. */
   val shadowFollowsTilt: Boolean = true,
 ) {
-  val isTimeBased: Boolean get() = grain > 0f || wave > 0f
+  /** Grain is left out: it changes only on frames drawn for another reason, so it never keeps a still picture awake. */
+  val isTimeBased: Boolean get() = wave > 0f
 }
 
 @Serializable
@@ -427,7 +429,7 @@ data class PlaybackSettings(
 )
 
 /**
- * SAVER: at most 24 fps (40 while you tilt or swipe), tilt read less often, pictures loaded at screen size, and animations rest when the
+ * SAVER: at most 30 fps (40 while you tilt or swipe), tilt read less often, pictures loaded at screen size, and animations rest when the
  * phone has been still for a while (any tilt, touch, swipe or unlock wakes them). BALANCED: the fps setting, 60 fps
  * while you tilt or swipe. SMOOTH: 60 fps for everything.
  */

@@ -7,6 +7,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
 import android.view.Choreographer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Energy
 import io.github.rdilipkumar.livewallpapermaker.engine.model.MotionInput
@@ -99,6 +100,10 @@ class WallpaperRenderer(
 
   private val conditions = DeviceConditions(appContext)
   private val pacer = FramePacer()
+  private val screenRate = ScreenRate(handler) {
+    val fps = frameInterval()?.let { (FramePacer.SECOND / it).toInt() }
+    if (fps != null && (wasMoving || isInteractive())) ScreenRate.wishFor(fps) else ScreenRate.NO_WISH
+  }
   private val touches = TouchTracker()
   private val loader = BackgroundLoader(handler) { handOver ->
     withGraphics { handOver() }
@@ -172,6 +177,7 @@ class WallpaperRenderer(
   fun clearSurface(onDone: () -> Unit): Boolean = handler.post {
     surface = null
     cancelFrame()
+    screenRate.attach(null)
     graphics?.detach()
     onDone()
   }
@@ -202,7 +208,7 @@ class WallpaperRenderer(
   fun setSwipe(x: Float) = post {
     if (x != swipe) {
       swipe = x.coerceIn(0f, 1f)
-      markInteractive()
+      if (project?.let(SceneLogic::usesSwipe) == true) markInteractive()
     }
   }
 
@@ -302,6 +308,7 @@ class WallpaperRenderer(
     handler.post {
       released = true
       surface = null
+      screenRate.attach(null)
       visible = false
       tilt.stop()
       cancelFrame()
@@ -341,6 +348,7 @@ class WallpaperRenderer(
     try {
       createGraphics()
       surface?.let { graphics?.attach(it) }
+      screenRate.attach(surface as? Surface)
       graphicsFailures = 0
       loadScenes()
       redrawNow()
@@ -385,6 +393,7 @@ class WallpaperRenderer(
     if (!v) {
       tilt.stop()
       cancelFrame()
+      screenRate.pause()
       for (r in listOf(minuteTick, wake, recover)) handler.removeCallbacks(r)
       handler.postDelayed(stopDecoders, HIDDEN_DECODER_TIMEOUT_MS)
       return
@@ -488,7 +497,7 @@ class WallpaperRenderer(
     if (scheduledForNanos != NOT_SCHEDULED && scheduledForNanos <= at + 1_000_000L) return
     cancelFrame()
     scheduledForNanos = at
-    val delayMs = (at.coerceAtLeast(0L) - System.nanoTime()) / 1_000_000L
+    val delayMs = (at.coerceAtLeast(0L) - ASK_AHEAD_NANOS - System.nanoTime()) / 1_000_000L
     if (delayMs > 0) Choreographer.getInstance().postFrameCallbackDelayed(frameCallback, delayMs)
     else Choreographer.getInstance().postFrameCallback(frameCallback)
   }
@@ -502,13 +511,15 @@ class WallpaperRenderer(
   /** Null while the wallpaper is frozen (battery saver "pause", overheating). */
   private fun frameInterval(): Long? {
     val settings = project?.settings ?: return null
-    val interactive = SystemClock.uptimeMillis() < interactiveUntilMs
-    return FrameRate.choose(settings, batterySaverOn, thermal, interactive)?.let { FramePacer.SECOND / it }
+    return FrameRate.choose(settings, batterySaverOn, thermal, isInteractive())?.let { FramePacer.SECOND / it }
   }
+
+  private fun isInteractive() = SystemClock.uptimeMillis() < interactiveUntilMs
 
   private fun onFrame(frameNanos: Long) {
     val g = graphics ?: return
     if (!visible || !g.hasWindow) return
+    if (!pacer.isDue(frameNanos, frameInterval())) return requestFrame() // one refresh early: nothing to do yet
     framesWoken++
     try {
       check(g.enter()) { "The graphics context can't be used" }
@@ -540,8 +551,10 @@ class WallpaperRenderer(
     currentSceneId = director.currentSceneId
     loadScenesIfChanged()
 
-    if (!frozen) g.sources.tickVideos { id -> director.sceneTimeMs(id, view)?.let { (it * 1000.0).toLong() } }
+    // Take the picture asked for last time, then ask for the next one. The other way round the next picture would
+    // often not have arrived yet, and a 60 fps video would show every other frame twice.
     if (g.sources.latchVideos()) dirty = true
+    if (!frozen) g.sources.tickVideos { id -> director.sceneTimeMs(id, view)?.let { (it * 1000.0).toLong() } }
     if (g.sources.refreshTexts(System.currentTimeMillis(), loadedScenes.toSet(), refreshAllTexts)) dirty = true
     refreshAllTexts = false
 
@@ -554,11 +567,13 @@ class WallpaperRenderer(
 
     val waiting = isWaitingForMedia(g, p, view)
     if ((dirty || moving) && !waiting && pacer.isDue(frameNanos, interval)) {
-      draw(g, p, view, taps)
       pacer.drawn(frameNanos, interval)
+      // While the picture follows a hand, showing it sooner matters more than showing it evenly.
+      draw(g, p, view, taps, if (moving && !isInteractive()) pacer.showAtNanos() else null)
       framesDrawn++
       dirty = false
     }
+    screenRate.update()
     if (moving || dirty) requestFrame() else if (!frozen) scheduleWake()
   }
 
@@ -615,7 +630,7 @@ class WallpaperRenderer(
     return MotionInput(timeSec = timeSec(scene, view), swipe = swipe, tiltX = tx, tiltY = ty, hour = conditions.minuteOfDay / 60f)
   }
 
-  private fun draw(g: Graphics, p: Project?, view: StageView, taps: List<TouchFx>) {
+  private fun draw(g: Graphics, p: Project?, view: StageView, taps: List<TouchFx>, notBeforeNanos: Long?) {
     if (width <= 0 || height <= 0) return
     val painter = g.painter
     val day = p?.settings?.dayCycle ?: 0f
@@ -624,7 +639,7 @@ class WallpaperRenderer(
     painter.dayTint = if (day > 0f) SceneLogic.dayTint(conditions.minuteOfDay, day) else null
     g.composer.draw(view, p ?: EMPTY, width, height, { motionFor(it, view) }, taps)
     view.scenes.firstOrNull()?.let { lastMotion = motionFor(it, view) }
-    g.show()
+    g.show(notBeforeNanos)
   }
 
   // Last in the class so every field above is set before the drawing thread starts using them.
@@ -635,7 +650,10 @@ class WallpaperRenderer(
   private companion object {
     const val TAG = "LwmRenderer"
     const val NOT_SCHEDULED = Long.MAX_VALUE
-    const val HIDDEN_DECODER_TIMEOUT_MS = 30_000L
+
+    /** Android plans refreshes ahead: asked later than this, it often skips the one we want. */
+    const val ASK_AHEAD_NANOS = 10_000_000L
+    const val HIDDEN_DECODER_TIMEOUT_MS = 10_000L
     const val INTERACTIVE_MS = 450L
     const val REST_AFTER_MS = 20_000L
     const val MEDIA_WAIT_MS = 1500L

@@ -59,6 +59,7 @@ private class LayerProgram(oes: Boolean) {
   val time = GLES30.glGetUniformLocation(id, "uTime")
   val adjust = GLES30.glGetUniformLocation(id, "uAdjust")
   val tint = GLES30.glGetUniformLocation(id, "uTint")
+  val temperature = GLES30.glGetUniformLocation(id, "uTemperature")
   val fx = GLES30.glGetUniformLocation(id, "uFx")
   val wave = GLES30.glGetUniformLocation(id, "uWave")
   val mask = GLES30.glGetUniformLocation(id, "uMask")
@@ -210,6 +211,7 @@ internal class Painter {
       e.saturation,
       (e.hue * PI / 180.0).toFloat(),
     )
+    GLES30.glUniform1f(p.temperature, e.temperature)
     GLES30.glUniform4f(
       p.tint,
       Color.red(e.tintColor) / 255f, Color.green(e.tintColor) / 255f, Color.blue(e.tintColor) / 255f,
@@ -341,6 +343,7 @@ internal class Painter {
     GLES30.glUniform1f(p.time, 0f)
     GLES30.glUniform4f(p.adjust, 0f, 1f, 1f, 0f)
     GLES30.glUniform4f(p.tint, 0f, 0f, 0f, 0f)
+    GLES30.glUniform1f(p.temperature, 0f)
     GLES30.glUniform4f(p.fx, 0f, 0f, 0f, 0f)
     GLES30.glUniform2f(p.wave, 0f, 0f)
     GLES30.glUniform4f(p.outline, 0f, 0f, 0f, 0f)

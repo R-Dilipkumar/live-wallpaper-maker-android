@@ -119,6 +119,11 @@ object SceneLogic {
         it.reactions.any { r -> r.input == ReactInput.TILT_SIDE || r.input == ReactInput.TILT_FORWARD })
     }
 
+  /** Whether anything moves or changes when home-screen pages are swiped. */
+  fun usesSwipe(project: Project): Boolean = project.scenes.any { s ->
+    s.layers.any { l -> l.visible && (l.motion.swipeDepth != 0f || l.reactions.any { it.input == ReactInput.SWIPE }) }
+  }
+
   /** Scenes with time-of-day reactions need a redraw every minute. */
   fun sceneUsesClock(scene: Scene): Boolean = scene.layers.any { l -> l.visible && l.reactions.any { it.input == ReactInput.TIME_OF_DAY } }
 

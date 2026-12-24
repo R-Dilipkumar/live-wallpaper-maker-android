@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 class FramePacerTest {
@@ -39,6 +40,32 @@ class FramePacerTest {
   }
 
   @Test
+  fun picturesAppearEvenlyOnARealScreen() {
+    // Real screens are never exactly 60 or 120 Hz, and drawing starts a little early or late.
+    for (hz in listOf(59.94, 60.0, 119.88, 120.0)) {
+      val pacer = FramePacer()
+      val interval = FramePacer.SECOND / 60
+      val refreshNanos = FramePacer.SECOND / hz
+      val shownAt = ArrayList<Long>()
+      for (i in 0 until (hz * 60).toInt()) {
+        val refresh = 1_000_000_000_000L + (i * refreshNanos).toLong() + (i * 7919 % 1000 - 500) * 1000L
+        if (!pacer.isDue(refresh, interval)) continue
+        pacer.drawn(refresh, interval)
+        shownAt += ceil((pacer.showAtNanos() - 1_000_000_000_000L) / refreshNanos).toLong()
+      }
+      val perPicture = if (hz > 100) 2L else 1L
+      val steps = shownAt.zipWithNext { a, b -> b - a }
+      val even = steps.count { it == perPicture } / steps.size.toFloat()
+      assertTrue("$hz Hz: only ${even * 100}% of the pictures stay up equally long", even > 0.995f)
+    }
+  }
+
+  @Test
+  fun theScreenIsNeverPushedAbove60() {
+    assertEquals(listOf(0, 15, 60, 30, 60, 60), listOf(0, 15, 24, 30, 40, 60).map(ScreenRate::wishFor))
+  }
+
+  @Test
   fun aLongPauseIsNotCaughtUp() {
     val pacer = FramePacer()
     val interval = FramePacer.SECOND / 30
@@ -48,9 +75,9 @@ class FramePacerTest {
   }
 
   @Test
-  fun batterySaverModeIs24AndFasterOnlyWhileMoving() {
+  fun batterySaverModeIs30AndFasterOnlyWhileMoving() {
     val saver = PlaybackSettings(fpsCap = 60, energy = Energy.SAVER)
-    assertEquals(24, FrameRate.choose(saver, false, 0, interactive = false))
+    assertEquals(30, FrameRate.choose(saver, false, 0, interactive = false))
     assertEquals(40, FrameRate.choose(saver, false, 0, interactive = true))
     val balanced = PlaybackSettings(fpsCap = 30)
     assertEquals(30, FrameRate.choose(balanced, false, 0, interactive = false))

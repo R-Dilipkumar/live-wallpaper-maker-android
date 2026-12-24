@@ -122,6 +122,7 @@ uniform vec2 uSize;      // drawn size in pixels
 uniform float uTime;
 uniform vec4 uAdjust;    // brightness, contrast, saturation, hue (radians)
 uniform vec4 uTint;      // rgb, amount
+uniform float uTemperature; // -1 cool .. 1 warm
 uniform vec4 uFx;        // vignette, grain, pixelate cell (px), chromatic offset (px)
 uniform vec2 uWave;      // amplitude (px), speed
 uniform vec4 uOutline;   // width (px), softness 0..1
@@ -253,6 +254,11 @@ void main() {
 
   rgb += uAdjust.x;
   rgb = (rgb - 0.5) * uAdjust.y + 0.5;
+  if (uTemperature != 0.0) {
+    // Warmer light has more red and less blue; the brightness stays the same.
+    vec3 warm = rgb * vec3(1.0 + 0.32 * uTemperature, 1.0 + 0.04 * uTemperature, 1.0 - 0.38 * uTemperature);
+    rgb = warm * (dot(max(rgb, 0.0), vec3(0.299, 0.587, 0.114)) + 0.001) / (dot(max(warm, 0.0), vec3(0.299, 0.587, 0.114)) + 0.001);
+  }
   float l = dot(rgb, vec3(0.299, 0.587, 0.114));
   rgb = mix(vec3(l), rgb, uAdjust.z);
   if (uAdjust.w != 0.0) {
@@ -271,7 +277,7 @@ void main() {
     rgb *= 1.0 - uFx.x * smoothstep(0.3, 1.0, d);
   }
   if (uFx.y > 0.0) {
-    rgb += (hash12(vUv * uSize + fract(uTime * 7.31) * 517.0) - 0.5) * uFx.y * 0.35;
+    rgb += (hash12(vUv * uSize + fract(floor(uTime * 12.0) * 0.618034) * 517.0) - 0.5) * uFx.y * 0.35;
   }
   rgb = rgb * (1.0 + glow * 0.7) + twinkle * 0.9;
   rgb = clamp(applyDay(rgb), 0.0, 1.0);

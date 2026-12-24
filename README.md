@@ -26,7 +26,7 @@
 
 ## Features
 
-**In the code, not in the 1.3.0 download yet:** a **forward and back** loop that slows down before each turn, blended in-between frames for videos, free crop, and separate width and height. Sturdier too: a damaged project no longer costs you its photos and videos, a stuck video starts again by itself, and exports are checked before the app says "Saved".
+**In the code, not in the 1.3.0 download yet:** a **forward and back** loop that slows down before each turn, **60 fps with new in-between frames** made by following the movement in the video, videos shown whole by default (nothing cut off), a colour temperature filter, free crop, and separate width and height. Videos play more evenly, and still pictures with film grain no longer keep redrawing. Sturdier too: a damaged project no longer costs you its photos and videos, a stuck video starts again by itself, and exports are checked before the app says "Saved".
 
 **New in 1.3:** bring a still picture to life: paint a part and make it flow, sway, shimmer, glow or twinkle (a sword's aura, wind chimes, stars), or add shooting stars, rising embers or falling petals over it. Tilt the phone to switch between scenes like a hologram card, and make layers react to tilt, page swipes or the time of day. Parallax no longer has to zoom your picture ("Keep size"). The live preview can be made smaller, bigger or full screen, and shows what you're changing as you change it. Settings start with the main options; "All options" shows the rest. A battery mode (Battery saver, Balanced, Smooth). Smoother, quicker tilt, and no more empty copies when you open a template and go back.
 
@@ -103,13 +103,13 @@
 - The wallpaper then plays those MP4s with the phone's hardware video decoder and draws the layers with OpenGL ES. Most effects are part of drawing a layer; blur, water ripples and transitions are drawn to an extra buffer first. It runs in its own process, apart from the editor.
 - **3D photos:** ML Kit finds the subject's outline on the phone; the gap behind it is filled from the surrounding colours, and the subject is placed on its own layer that moves more when you tilt.
 - **Exports** draw the scene with the same code as the wallpaper, frame by frame, straight into the phone's video encoder (or a GIF with a shared colour palette and steady dithering, so it doesn't shimmer).
-- It draws only while visible, and sleeps between frames. A still scene draws one frame and then only again when something changes. When it's hidden or the screen is off it stops drawing, and after 30 seconds hidden it frees its video decoders. Battery Saver slows it down or pauses it (your choice), and it slows down if the phone gets hot.
+- It draws only while visible, and sleeps between frames. A still scene draws one frame and then only again when something changes. When it's hidden or the screen is off it stops drawing, and after 10 seconds hidden it frees its video decoders. Battery Saver slows it down or pauses it (your choice), and it slows down if the phone gets hot.
 
 ## Good to know
 
 - **Swipe parallax, double-tap and tap effects** depend on your launcher. Some launchers don't report home-screen swipes or taps.
 - **Lock screen:** Android asks where to use the wallpaper. Whether a live wallpaper can show on the lock screen depends on your phone; lock-screen-only scenes need that. Xiaomi phones (HyperOS) usually keep their own lock-screen wallpaper, so there it may show on the home screen only.
-- **Battery:** the app is built to do little (see [How it works](#how-it-works)), but nobody has measured how much battery it uses yet. Moving scenes, videos and 60 fps use more than still ones. A still scene that reacts to tilt keeps the motion sensor on while you can see it. In Battery saver the wallpaper runs at 24 frames a second (up to 40 while you tilt or swipe), and animations rest when the phone has been still for 20 seconds.
+- **Battery:** the app is built to do little (see [How it works](#how-it-works)), but nobody has measured how much battery it uses yet. Moving scenes, videos and 60 fps use more than still ones. A still scene that reacts to tilt keeps the motion sensor on while you can see it. In Battery saver the wallpaper runs at 30 frames a second (up to 40 while you tilt or swipe), and animations rest when the phone has been still for 20 seconds.
 - **Moving parts** are painted on the picture as it is now; if you crop or turn the photo afterwards, paint them again.
 - **Photo editor:** photos are edited at up to 2560 px. Each new layer is a full-size see-through picture, so many parts in one scene use more memory. The Auto picker needs Google Play services, like the 3D photo.
 - **3D photo cut-out** uses Google's on-phone ML Kit (a beta version) through Google Play services. The first time, Play services downloads a small model. Without Play services you get the floating 3D card instead.
