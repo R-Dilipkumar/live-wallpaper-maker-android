@@ -105,28 +105,28 @@ class SceneLogicTest {
         scene("intro", intro = true),
       ),
     )
-    assertEquals("day", SceneLogic.pickScene(p, 12 * 60, false, null)!!.id)
-    assertEquals("night", SceneLogic.pickScene(p, 22 * 60, false, null)!!.id)
+    assertEquals("day", SceneLogic.pickScene(p, Conditions(12 * 60, false), null)!!.id)
+    assertEquals("night", SceneLogic.pickScene(p, Conditions(22 * 60, false), null)!!.id)
     // Only-charging scene with nothing else allowed → falls back to non-intro scenes.
     val q = Project(id = "q", scenes = listOf(scene("c", charging = true), scene("i", intro = true)))
-    assertEquals("c", SceneLogic.pickScene(q, 0, false, null)!!.id)
-    assertEquals("c", SceneLogic.pickScene(q, 0, true, null)!!.id)
+    assertEquals("c", SceneLogic.pickScene(q, Conditions(0, false), null)!!.id)
+    assertEquals("c", SceneLogic.pickScene(q, Conditions(0, true), null)!!.id)
     // A project made only of an intro still shows something.
     val r = Project(id = "r", scenes = listOf(scene("i", intro = true)))
-    assertNotNull(SceneLogic.pickScene(r, 0, false, null))
+    assertNotNull(SceneLogic.pickScene(r, Conditions(0, false), null))
   }
 
   @Test
   fun nextSceneCyclesAndShuffleNeverRepeats() {
     val p = Project(id = "p", scenes = listOf(scene("a"), scene("b"), scene("c")))
-    assertEquals("b", SceneLogic.nextScene(p, "a", 0, false)!!.id)
-    assertEquals("a", SceneLogic.nextScene(p, "c", 0, false)!!.id)
-    assertEquals("a", SceneLogic.nextScene(p, "missing", 0, false)!!.id)
+    assertEquals("b", SceneLogic.nextScene(p, "a", Conditions(0, false))!!.id)
+    assertEquals("a", SceneLogic.nextScene(p, "c", Conditions(0, false))!!.id)
+    assertEquals("a", SceneLogic.nextScene(p, "missing", Conditions(0, false))!!.id)
     val shuffled = p.copy(switching = SceneSwitching(shuffle = true))
     val rnd = Random(1)
-    repeat(50) { assertTrue(SceneLogic.nextScene(shuffled, "b", 0, false, rnd)!!.id != "b") }
+    repeat(50) { assertTrue(SceneLogic.nextScene(shuffled, "b", Conditions(0, false), rnd)!!.id != "b") }
     val single = Project(id = "s", scenes = listOf(scene("only")))
-    assertEquals("only", SceneLogic.nextScene(single, "only", 0, false)!!.id)
+    assertEquals("only", SceneLogic.nextScene(single, "only", Conditions(0, false))!!.id)
   }
 
   @Test
@@ -136,12 +136,12 @@ class SceneLogicTest {
     val empty = Scene("empty", layers = listOf(Layer("2", assetId = null)))
     val gradientOnly = Scene("grad", layers = listOf(Layer("3", type = LayerType.GRADIENT)))
     val p = Project("p", assets = listOf(img), scenes = listOf(full, empty, gradientOnly))
-    assertEquals(listOf("full", "grad"), SceneLogic.eligibleScenes(p, 0, false).map { it.id })
-    assertEquals("grad", SceneLogic.nextScene(p, "full", 0, false)!!.id)
-    assertEquals("full", SceneLogic.nextScene(p, "grad", 0, false)!!.id)
+    assertEquals(listOf("full", "grad"), SceneLogic.eligibleScenes(p, Conditions(0, false)).map { it.id })
+    assertEquals("grad", SceneLogic.nextScene(p, "full", Conditions(0, false))!!.id)
+    assertEquals("full", SceneLogic.nextScene(p, "grad", Conditions(0, false))!!.id)
     // A brand-new template with every slot empty still shows its first scene (the editor needs it).
     val blank = Project("b", scenes = listOf(empty, empty.copy(id = "e2")))
-    assertEquals("empty", SceneLogic.pickScene(blank, 0, false, null)!!.id)
+    assertEquals("empty", SceneLogic.pickScene(blank, Conditions(0, false), null)!!.id)
     // An empty intro never plays.
     val withIntro = p.copy(scenes = p.scenes + Scene("intro", isIntro = true, layers = listOf(Layer("4", assetId = null))))
     assertNull(SceneLogic.introScene(withIntro))
@@ -197,5 +197,35 @@ class ProjectJsonTest {
     assertEquals("Untitled", p.name)
     assertEquals(1, p.scenes.size)
     assertEquals(30, p.settings.fpsCap)
+  }
+
+  @Test
+  fun playOnceKeyframesStopMoving() {
+    fun layer(loop: LoopMode) = Layer("k", type = LayerType.GRADIENT, motion = Motion(keyframes = listOf(KeyframeTrack(AnimProperty.X, listOf(Keyframe(0f, 0f), Keyframe(3f, 1f)), loop))))
+    fun moving(loop: LoopMode, timeSec: Float) = SceneLogic.sceneIsAnimated(Scene("s", layers = listOf(layer(loop))), Project("p"), timeSec)
+    assertTrue(moving(LoopMode.ONCE, 2.9f))
+    assertFalse(moving(LoopMode.ONCE, 3f))
+    assertTrue(moving(LoopMode.LOOP, 300f))
+    assertTrue(moving(LoopMode.PING_PONG, 300f))
+  }
+
+  /** Format 1 (up to 1.3.0) hid the direction of Spin in its amount. */
+  @Test
+  fun oldProjectsKeepTheirSpinDirection() {
+    fun spin(amount: Float) = Project(
+      "p", formatVersion = 1,
+      scenes = listOf(Scene("s", layers = listOf(Layer("l", motion = Motion(preset = MotionPreset.SPIN, presetAmount = amount))))),
+    )
+    fun turn(p: Project) = Geometry.pose(ProjectJson.decode(ProjectJson.encode(p)).scenes[0].layers[0], 10f, 10f, 10f, 10f, MotionInput(timeSec = 1f)).rotation
+    assertTrue(turn(spin(0.3f)) < 0f)
+    assertTrue(turn(spin(0.5f)) > 0f)
+    val upgraded = ProjectJson.decode(ProjectJson.encode(spin(0.3f)))
+    assertEquals(Project.CURRENT_FORMAT, upgraded.formatVersion)
+    assertEquals(upgraded, ProjectJson.decode(ProjectJson.encode(upgraded)))
+  }
+
+  @Test(expected = NewerFormatException::class)
+  fun projectsFromANewerAppAreRefused() {
+    ProjectJson.decode(ProjectJson.encode(Project("p", formatVersion = Project.CURRENT_FORMAT + 1)))
   }
 }

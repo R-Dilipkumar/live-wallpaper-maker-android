@@ -12,10 +12,12 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.BlendMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Easing
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry
-import io.github.rdilipkumar.livewallpapermaker.engine.model.MaskShape
 import io.github.rdilipkumar.livewallpapermaker.engine.model.GradientSpec
+import io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea
+import io.github.rdilipkumar.livewallpapermaker.engine.model.MaskShape
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ParticleSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Pose
+import io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -100,7 +102,7 @@ internal class Painter {
   }
 
   /** Colour cast for the time of day (null = none). Applied once per layer, never to finished scenes. */
-  var dayTint: io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic.DayTint? = null
+  var dayTint: SceneLogic.DayTint? = null
 
   private val proj = FloatArray(16)
   private val model = FloatArray(16)
@@ -184,7 +186,7 @@ internal class Painter {
     uvScaleX: Float = 1f,
     uvScaleY: Float = 1f,
     live: LiveMap? = null,
-    liveAreas: List<io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea> = emptyList(),
+    liveAreas: List<LiveArea> = emptyList(),
   ) {
     if (tex == 0 || pose.opacity <= 0.001f) return
     val p = if (oes) layerOes else layer2d
@@ -230,7 +232,7 @@ internal class Painter {
 
   private val liveParams = FloatArray(16)
 
-  private fun setLive(p: LayerProgram, map: LiveMap?, areas: List<io.github.rdilipkumar.livewallpapermaker.engine.model.LiveArea>) {
+  private fun setLive(p: LayerProgram, map: LiveMap?, areas: List<LiveArea>) {
     val n = if (map == null || map.texture == 0) 0 else minOf(areas.size, map.count, 4)
     GLES30.glUniform1i(p.liveCount, n)
     if (n == 0) return
@@ -258,7 +260,10 @@ internal class Painter {
       GLES30.glUniform4f(p.outline, 0f, 0f, 0f, 0f)
     }
     if (e.shadow > 0.001f) {
-      GLES30.glUniform4f(p.shadow, (6f + 10f * e.shadow) * pxScale + shiftX, (16f + 22f * e.shadow) * pxScale + shiftY, (6f + 14f * e.shadow) * pxScale, 0.35f + 0.5f * e.shadow)
+      GLES30.glUniform4f(
+        p.shadow, (6f + 10f * e.shadow) * pxScale + shiftX, (16f + 22f * e.shadow) * pxScale + shiftY, (6f + 14f * e.shadow) * pxScale,
+        0.35f + 0.5f * e.shadow,
+      )
       val c = e.shadowColor
       GLES30.glUniform4f(p.shadowColor, Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f, 1f)
     } else {

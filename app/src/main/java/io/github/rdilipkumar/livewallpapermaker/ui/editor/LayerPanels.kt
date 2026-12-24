@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -24,16 +25,15 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Gradient
+import androidx.compose.material.icons.filled.Image as ImageIcon
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Image as ImageIcon
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.rdilipkumar.livewallpapermaker.data.Templates
+import io.github.rdilipkumar.livewallpapermaker.data.Thumbnails
 import io.github.rdilipkumar.livewallpapermaker.engine.model.AssetKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.BlendMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.EdgeMode
@@ -70,6 +71,7 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.ParticleKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ParticleSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Scene
+import io.github.rdilipkumar.livewallpapermaker.engine.model.StorageLayout
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TextFont
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TextSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Transform
@@ -81,21 +83,22 @@ import io.github.rdilipkumar.livewallpapermaker.ui.HelpIcon
 import io.github.rdilipkumar.livewallpapermaker.ui.HelpLabel
 import io.github.rdilipkumar.livewallpapermaker.ui.Hint
 import io.github.rdilipkumar.livewallpapermaker.ui.LabeledSlider
-import io.github.rdilipkumar.livewallpapermaker.ui.MainViewModel
 import io.github.rdilipkumar.livewallpapermaker.ui.SectionTitle
 import io.github.rdilipkumar.livewallpapermaker.ui.SwitchRow
+import io.github.rdilipkumar.livewallpapermaker.ui.nice
 import io.github.rdilipkumar.livewallpapermaker.ui.percent
+import io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditing
+import io.github.rdilipkumar.livewallpapermaker.ui.rememberImageFile
 import io.github.rdilipkumar.livewallpapermaker.ui.signedPercent
 import io.github.rdilipkumar.livewallpapermaker.ui.times
 import io.github.rdilipkumar.livewallpapermaker.ui.vsNormal
-import io.github.rdilipkumar.livewallpapermaker.ui.rememberImageFile
+import java.util.Calendar
+import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private fun nice(name: String) = name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 /** Wind: "None", "Left 40%", "Right 25%". */
 private fun windLabel(v: Float): String {
-  val p = kotlin.math.abs(v * 100).roundToInt()
+  val p = abs(v * 100).roundToInt()
   return when {
     p == 0 -> "None"
     v < 0f -> "Left $p%"
@@ -104,12 +107,12 @@ private fun windLabel(v: Float): String {
 }
 
 @Composable
-private fun LayerThumb(vm: MainViewModel, project: Project, layer: Layer) {
+private fun LayerThumb(storage: StorageLayout, project: Project, layer: Layer) {
   val mod = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
   when (layer.type) {
     LayerType.MEDIA -> {
       val asset = project.asset(layer.assetId)
-      val img = rememberImageFile(asset?.let { vm.importer.thumbFile(it.id) })
+      val img = rememberImageFile(asset?.let { Thumbnails.file(storage, it.id) })
       if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = mod)
       else Box(mod.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         Icon(Icons.Default.AddPhotoAlternate, null, tint = MaterialTheme.colorScheme.primary)
@@ -130,7 +133,9 @@ private fun LayerThumb(vm: MainViewModel, project: Project, layer: Layer) {
 
 @Composable
 fun LayersPanel(
-  vm: MainViewModel,
+  editor: ProjectEditor,
+  photos: PhotoEditing,
+  storage: StorageLayout,
   project: Project,
   scene: Scene?,
   selectedId: String?,
@@ -163,16 +168,16 @@ fun LayersPanel(
         )
         DropdownMenuItem(text = { Text("Empty media slot") }, leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, null) }, onClick = {
           addMenu = false
-          vm.addLayer(Templates.slot("Media slot"))
+          editor.addLayer(Templates.slot("Media slot"))
         })
         DropdownMenuItem(text = { Text("Gradient") }, leadingIcon = { Icon(Icons.Default.Gradient, null) }, onClick = {
           addMenu = false
-          vm.addLayer(Templates.gradient(listOf(0xFF1A2980, 0xFF26D0CE)))
+          editor.addLayer(Templates.gradient(listOf(0xFF1A2980, 0xFF26D0CE)))
         })
         DropdownMenuItem(text = { Text("Particles…") }, leadingIcon = { Icon(Icons.Default.AcUnit, null) }, onClick = { addMenu = false; particleMenu = true })
         DropdownMenuItem(text = { Text("Text / clock") }, leadingIcon = { Icon(Icons.Default.TextFields, null) }, onClick = {
           addMenu = false
-          vm.addLayer(Templates.text("{time}", -0.25f, 0.1f))
+          editor.addLayer(Templates.text("{time}", -0.25f, 0.1f))
         })
       }
       DropdownMenu(expanded = particleMenu, onDismissRequest = { particleMenu = false }) {
@@ -195,7 +200,7 @@ fun LayersPanel(
               ParticleKind.PETALS -> 40
               else -> 160
             }
-            vm.addLayer(Templates.particles(k, count, color, blend = when (k) {
+            editor.addLayer(Templates.particles(k, count, color, blend = when (k) {
               ParticleKind.BOKEH, ParticleKind.FIREFLIES -> BlendMode.SCREEN
               ParticleKind.EMBERS, ParticleKind.SHOOTING_STARS -> BlendMode.ADD
               else -> BlendMode.NORMAL
@@ -215,11 +220,11 @@ fun LayersPanel(
         .padding(vertical = 3.dp)
         .clip(RoundedCornerShape(10.dp))
         .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-        .clickable { vm.selectedLayerId.value = layer.id }
+        .clickable { editor.selectedLayerId.value = layer.id }
         .padding(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      LayerThumb(vm, project, layer)
+      LayerThumb(storage, project, layer)
       Column(Modifier.weight(1f).padding(start = 10.dp)) {
         Text(layer.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val sub = when (layer.type) {
@@ -237,29 +242,47 @@ fun LayersPanel(
         }
         Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-      IconButton(onClick = { vm.updateLayer(layer.id, null) { it.copy(visible = !it.visible) } }) {
+      IconButton(onClick = { editor.updateLayer(layer.id, null) { it.copy(visible = !it.visible) } }) {
         Icon(if (layer.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, "Show or hide")
       }
       if (selected) {
-        IconButton(onClick = { vm.moveLayer(layer.id, up = true) }) { Icon(Icons.Default.KeyboardArrowUp, "Move forward") }
-        IconButton(onClick = { vm.moveLayer(layer.id, up = false) }) { Icon(Icons.Default.KeyboardArrowDown, "Move back") }
+        IconButton(onClick = { editor.moveLayer(layer.id, up = true) }) { Icon(Icons.Default.KeyboardArrowUp, "Move forward") }
+        IconButton(onClick = { editor.moveLayer(layer.id, up = false) }) { Icon(Icons.Default.KeyboardArrowDown, "Move back") }
       }
     }
     if (selected) {
       FlowRow(Modifier.padding(start = 56.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         AssistChip(onClick = onEdit, label = { Text("Edit") }, leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
         if (project.asset(layer.assetId)?.kind == AssetKind.IMAGE) {
-          AssistChip(onClick = { vm.openPhotoEditor(layer.id) }, label = { Text("Edit photo") }, leadingIcon = { Icon(Icons.Default.AutoFixHigh, null, Modifier.size(16.dp)) })
-          AssistChip(onClick = { vm.openPhotoEditor(layer.id, autoSplit = true) }, label = { Text("Make 3D") }, leadingIcon = { Icon(Icons.Default.ViewInAr, null, Modifier.size(16.dp)) })
+          AssistChip(
+            onClick = { photos.open(layer.id) }, label = { Text("Edit photo") },
+            leadingIcon = { Icon(Icons.Default.AutoFixHigh, null, Modifier.size(16.dp)) },
+          )
+          AssistChip(
+            onClick = { photos.open(layer.id, autoSplit = true) }, label = { Text("Make 3D") },
+            leadingIcon = { Icon(Icons.Default.ViewInAr, null, Modifier.size(16.dp)) },
+          )
           HelpIcon(Help.MAKE_3D, Modifier.align(Alignment.CenterVertically), about = "Make 3D")
-          AssistChip(onClick = { onLife(layer.id) }, label = { Text("Bring to life") }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)) })
+          AssistChip(
+            onClick = { onLife(layer.id) }, label = { Text("Bring to life") },
+            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)) },
+          )
           HelpIcon(Help.BRING_TO_LIFE, Modifier.align(Alignment.CenterVertically), about = "Bring to life")
         }
         if (layer.type == LayerType.MEDIA && layer.assetId == null) {
-          AssistChip(onClick = { pick(layer.id) }, label = { Text("Add media") }, leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, null, Modifier.size(16.dp)) })
+          AssistChip(
+            onClick = { pick(layer.id) }, label = { Text("Add media") },
+            leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, null, Modifier.size(16.dp)) },
+          )
         }
-        AssistChip(onClick = { vm.duplicateLayer(layer.id) }, label = { Text("Copy") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp)) })
-        AssistChip(onClick = { vm.deleteLayer(layer.id) }, label = { Text("Delete") }, leadingIcon = { Icon(Icons.Default.Delete, null, Modifier.size(16.dp)) })
+        AssistChip(
+          onClick = { editor.duplicateLayer(layer.id) }, label = { Text("Copy") },
+          leadingIcon = { Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp)) },
+        )
+        AssistChip(
+          onClick = { editor.deleteLayer(layer.id) }, label = { Text("Delete") },
+          leadingIcon = { Icon(Icons.Default.Delete, null, Modifier.size(16.dp)) },
+        )
       }
     }
   }
@@ -269,14 +292,23 @@ fun LayersPanel(
 fun NoLayer() = Hint("Select a layer in the Layers tab, or tap it in the preview.")
 
 @Composable
-fun EditPanel(vm: MainViewModel, project: Project, layer: Layer?, pick: (String?) -> Unit, pickFont: (String) -> Unit, all: Boolean) {
+fun EditPanel(
+  editor: ProjectEditor,
+  media: MediaActions,
+  photos: PhotoEditing,
+  project: Project,
+  layer: Layer?,
+  pick: (String?) -> Unit,
+  pickFont: (String) -> Unit,
+  all: Boolean,
+) {
   if (layer == null) return NoLayer()
   val id = layer.id
   var colorTarget by remember(id) { mutableStateOf<Pair<Int, (Int) -> Unit>?>(null) }
 
   if (all) OutlinedTextField(
     value = layer.name,
-    onValueChange = { v -> vm.updateLayer(id, "name") { it.copy(name = v.take(40)) } },
+    onValueChange = { v -> editor.updateLayer(id, "name") { it.copy(name = v.take(40)) } },
     label = { Text("Layer name") },
     singleLine = true,
     trailingIcon = { HelpIcon(Help.LAYER_NAME, about = "Layer name") },
@@ -284,36 +316,62 @@ fun EditPanel(vm: MainViewModel, project: Project, layer: Layer?, pick: (String?
   )
 
   when (layer.type) {
-    LayerType.MEDIA -> MediaSection(vm, project, layer, pick, all)
+    LayerType.MEDIA -> MediaSection(editor, media, photos, project, layer, pick, all)
     LayerType.GRADIENT -> {
       val g = layer.gradient ?: GradientSpec()
       SectionTitle("Gradient", help = Help.GRADIENT)
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         g.colors.forEachIndexed { i, c ->
           ColorSwatch(c, onClick = {
-            colorTarget = c to { picked -> vm.updateLayer(id, null) { l -> l.copy(gradient = g.copy(colors = g.colors.toMutableList().also { it[i] = picked })) } }
+            colorTarget = c to { picked -> editor.updateLayer(id, null) { l -> l.copy(gradient = g.copy(colors = g.colors.toMutableList().also { it[i] = picked })) } }
           })
         }
-        if (g.colors.size < 4) IconButton(onClick = { vm.updateLayer(id, null) { it.copy(gradient = g.copy(colors = g.colors + g.colors.last())) } }) { Icon(Icons.Default.Add, "Add colour") }
-        if (g.colors.size > 2) IconButton(onClick = { vm.updateLayer(id, null) { it.copy(gradient = g.copy(colors = g.colors.dropLast(1))) } }) { Icon(Icons.Default.Remove, "Remove colour") }
+        if (g.colors.size < 4) IconButton(onClick = { editor.updateLayer(id, null) { it.copy(gradient = g.copy(colors = g.colors + g.colors.last())) } }) { Icon(Icons.Default.Add, "Add colour") }
+        if (g.colors.size > 2) IconButton(onClick = { editor.updateLayer(id, null) { it.copy(gradient = g.copy(colors = g.colors.dropLast(1))) } }) { Icon(Icons.Default.Remove, "Remove colour") }
       }
-      if (all) SwitchRow("Round (radial)", g.radial, { v -> vm.updateLayer(id, null) { it.copy(gradient = g.copy(radial = v)) } }, help = Help.GRADIENT_RADIAL)
-      if (all && !g.radial) LabeledSlider("Angle", g.angleDeg, 0f..360f, { v -> vm.updateLayer(id, "angle") { it.copy(gradient = g.copy(angleDeg = v)) } }, format = { "${it.roundToInt()}°" }, help = Help.GRADIENT_ANGLE)
-      LabeledSlider("Flowing colours", g.flowSpeed, 0f..12f, { v -> vm.updateLayer(id, "flow") { it.copy(gradient = g.copy(flowSpeed = v)) } }, format = { if (it == 0f) "Off" else "%.1f/min".format(it) }, help = Help.GRADIENT_FLOW)
+      if (all) SwitchRow(
+        "Round (radial)", g.radial, { v -> editor.updateLayer(id, null) { it.copy(gradient = g.copy(radial = v)) } }, help = Help.GRADIENT_RADIAL,
+      )
+      if (all && !g.radial) LabeledSlider(
+        "Angle", g.angleDeg, 0f..360f, { v -> editor.updateLayer(id, "angle") { it.copy(gradient = g.copy(angleDeg = v)) } },
+        format = { "${it.roundToInt()}°" }, help = Help.GRADIENT_ANGLE,
+      )
+      LabeledSlider(
+        "Flowing colours", g.flowSpeed, 0f..12f, { v -> editor.updateLayer(id, "flow") { it.copy(gradient = g.copy(flowSpeed = v)) } },
+        format = { if (it == 0f) "Off" else "%.1f/min".format(it) }, help = Help.GRADIENT_FLOW,
+      )
     }
     LayerType.PARTICLES -> {
       val p = layer.particles ?: ParticleSpec()
       SectionTitle("Particles", help = Help.PARTICLES)
-      ChipRow(ParticleKind.entries, p.kind, { nice(it.name) }, { k -> vm.updateLayer(id, null) { it.copy(particles = p.copy(kind = k)) } })
-      LabeledSlider("Amount", p.count.toFloat(), 5f..1000f, { v -> vm.updateLayer(id, "count") { it.copy(particles = p.copy(count = v.roundToInt())) } }, format = { it.roundToInt().toString() }, help = Help.PARTICLE_AMOUNT)
-      if (all) LabeledSlider("Size", p.size, 0.25f..3f, { v -> vm.updateLayer(id, "psize") { it.copy(particles = p.copy(size = v)) } }, format = ::times, help = Help.PARTICLE_SIZE)
-      if (all) LabeledSlider("Speed", p.speed, 0f..3f, { v -> vm.updateLayer(id, "pspeed") { it.copy(particles = p.copy(speed = v)) } }, format = { if (it < 0.05f) "Still" else times(it) }, help = Help.PARTICLE_SPEED)
-      if (all) LabeledSlider("Wind", p.wind, -1f..1f, { v -> vm.updateLayer(id, "wind") { it.copy(particles = p.copy(wind = v)) } }, format = ::windLabel, help = Help.PARTICLE_WIND)
-      if (all) LabeledSlider("Strength", p.opacity, 0f..1f, { v -> vm.updateLayer(id, "popac") { it.copy(particles = p.copy(opacity = v)) } }, format = ::percent, help = Help.PARTICLE_STRENGTH)
-      if (all) SwitchRow("Fall with gravity", p.followTilt, { v -> vm.updateLayer(id, null) { it.copy(particles = p.copy(followTilt = v)) } }, "Tilt the phone and they drift that way", help = Help.PARTICLE_GRAVITY)
+      ChipRow(ParticleKind.entries, p.kind, { nice(it.name) }, { k -> editor.updateLayer(id, null) { it.copy(particles = p.copy(kind = k)) } })
+      LabeledSlider(
+        "Amount", p.count.toFloat(), 5f..1000f, { v -> editor.updateLayer(id, "count") { it.copy(particles = p.copy(count = v.roundToInt())) } },
+        format = { it.roundToInt().toString() }, help = Help.PARTICLE_AMOUNT,
+      )
+      if (all) LabeledSlider(
+        "Size", p.size, 0.25f..3f, { v -> editor.updateLayer(id, "psize") { it.copy(particles = p.copy(size = v)) } }, format = ::times,
+        help = Help.PARTICLE_SIZE,
+      )
+      if (all) LabeledSlider(
+        "Speed", p.speed, 0f..3f, { v -> editor.updateLayer(id, "pspeed") { it.copy(particles = p.copy(speed = v)) } },
+        format = { if (it < 0.05f) "Still" else times(it) }, help = Help.PARTICLE_SPEED,
+      )
+      if (all) LabeledSlider(
+        "Wind", p.wind, -1f..1f, { v -> editor.updateLayer(id, "wind") { it.copy(particles = p.copy(wind = v)) } }, format = ::windLabel,
+        help = Help.PARTICLE_WIND,
+      )
+      if (all) LabeledSlider(
+        "Strength", p.opacity, 0f..1f, { v -> editor.updateLayer(id, "popac") { it.copy(particles = p.copy(opacity = v)) } }, format = ::percent,
+        help = Help.PARTICLE_STRENGTH,
+      )
+      if (all) SwitchRow(
+        "Fall with gravity", p.followTilt, { v -> editor.updateLayer(id, null) { it.copy(particles = p.copy(followTilt = v)) } },
+        "Tilt the phone and they drift that way", help = Help.PARTICLE_GRAVITY,
+      )
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Colour", Modifier.weight(1f))
-        ColorSwatch(p.color, onClick = { colorTarget = p.color to { c -> vm.updateLayer(id, null) { it.copy(particles = p.copy(color = c)) } } })
+        ColorSwatch(p.color, onClick = { colorTarget = p.color to { c -> editor.updateLayer(id, null) { it.copy(particles = p.copy(color = c)) } } })
       }
     }
     LayerType.TEXT -> {
@@ -321,51 +379,66 @@ fun EditPanel(vm: MainViewModel, project: Project, layer: Layer?, pick: (String?
       SectionTitle("Text", help = Help.TEXT)
       OutlinedTextField(
         value = t.text,
-        onValueChange = { v -> vm.updateLayer(id, "text") { it.copy(text = t.copy(text = v.take(200))) } },
+        onValueChange = { v -> editor.updateLayer(id, "text") { it.copy(text = t.copy(text = v.take(200))) } },
         label = { Text("Text") },
         modifier = Modifier.fillMaxWidth(),
       )
       Hint("Live tokens: tap to insert")
       FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val nextYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 1
+        val nextYear = Calendar.getInstance().get(Calendar.YEAR) + 1
         listOf(
           "{time}", "{date}", "{day}", "{month}", "{year}", "{hour}", "{minute}", "{battery}", "{quote}",
           "{countdown:$nextYear-01-01}",
         ).forEach { token ->
-          AssistChip(onClick = { vm.updateLayer(id, null) { it.copy(text = t.copy(text = t.text + token)) } }, label = { Text(token) })
+          AssistChip(onClick = { editor.updateLayer(id, null) { it.copy(text = t.copy(text = t.text + token)) } }, label = { Text(token) })
         }
       }
       Hint("{quote} shows a new short saying each day. {countdown:YYYY-MM-DD} counts the days to a date; change the date in the text.")
-      LabeledSlider("Size", t.size, 0.015f..0.3f, { v -> vm.updateLayer(id, "tsize") { it.copy(text = t.copy(size = v)) } }, format = { "${(it * 1000).roundToInt() / 10f}%" }, help = Help.TEXT_SIZE)
+      LabeledSlider(
+        "Size", t.size, 0.015f..0.3f, { v -> editor.updateLayer(id, "tsize") { it.copy(text = t.copy(size = v)) } },
+        format = { "${(it * 1000).roundToInt() / 10f}%" }, help = Help.TEXT_SIZE,
+      )
       val custom = t.fontAsset?.let { project.asset(it) }
-      if (all) ChipRow(TextFont.entries, if (custom == null) t.font else null, { nice(it.name) }, { f -> vm.updateLayer(id, null) { it.copy(text = t.copy(font = f, fontAsset = null)) } })
+      if (all) ChipRow(
+        TextFont.entries, if (custom == null) t.font else null, { nice(it.name) },
+        { f -> editor.updateLayer(id, null) { it.copy(text = t.copy(font = f, fontAsset = null)) } },
+      )
       if (all) Row(verticalAlignment = Alignment.CenterVertically) {
         HelpLabel(if (custom != null) "Font: ${custom.label}" else "Your own font", Help.TEXT_FONT, Modifier.weight(1f))
         OutlinedButton(onClick = { pickFont(id) }) { Text(if (custom != null) "Change" else "Font file…") }
       }
-      if (all) SwitchRow("Bold", t.bold, { v -> vm.updateLayer(id, null) { it.copy(text = t.copy(bold = v)) } })
-      if (all) SwitchRow("Shadow", t.shadow, { v -> vm.updateLayer(id, null) { it.copy(text = t.copy(shadow = v)) } }, help = Help.TEXT_SHADOW)
-      if (all) LabeledSlider("Outline", t.outline, 0f..0.3f, { v -> vm.updateLayer(id, "outline") { it.copy(text = t.copy(outline = v)) } }, format = { if (it == 0f) "Off" else percent(it / 0.3f) }, help = Help.TEXT_OUTLINE)
+      if (all) SwitchRow("Bold", t.bold, { v -> editor.updateLayer(id, null) { it.copy(text = t.copy(bold = v)) } })
+      if (all) SwitchRow("Shadow", t.shadow, { v -> editor.updateLayer(id, null) { it.copy(text = t.copy(shadow = v)) } }, help = Help.TEXT_SHADOW)
+      if (all) LabeledSlider(
+        "Outline", t.outline, 0f..0.3f, { v -> editor.updateLayer(id, "outline") { it.copy(text = t.copy(outline = v)) } },
+        format = { if (it == 0f) "Off" else percent(it / 0.3f) }, help = Help.TEXT_OUTLINE,
+      )
       if (all && t.outline > 0f) Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Outline colour", Modifier.weight(1f))
-        ColorSwatch(t.outlineColor, onClick = { colorTarget = t.outlineColor to { c -> vm.updateLayer(id, null) { it.copy(text = t.copy(outlineColor = c)) } } })
+        ColorSwatch(
+          t.outlineColor,
+          onClick = { colorTarget = t.outlineColor to { c -> editor.updateLayer(id, null) { it.copy(text = t.copy(outlineColor = c)) } } },
+        )
       }
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Colour", Modifier.weight(1f))
-        ColorSwatch(t.color, onClick = { colorTarget = t.color to { c -> vm.updateLayer(id, null) { it.copy(text = t.copy(color = c)) } } })
+        ColorSwatch(t.color, onClick = { colorTarget = t.color to { c -> editor.updateLayer(id, null) { it.copy(text = t.copy(color = c)) } } })
       }
     }
   }
 
   if (all && layer.type != LayerType.PARTICLES) {
     SectionTitle("Shape", help = Help.SHAPE)
-    ChipRow(MaskShape.entries, layer.mask, { if (it == MaskShape.NONE) "None" else nice(it.name) }, { m -> vm.updateLayer(id, null) { it.copy(mask = m) } })
+    ChipRow(MaskShape.entries, layer.mask, { if (it == MaskShape.NONE) "None" else nice(it.name) }, { m -> editor.updateLayer(id, null) { it.copy(mask = m) } })
     if (layer.mask != MaskShape.NONE) {
-      LabeledSlider("Soft edge", layer.maskFeather, 0f..1f, { v -> vm.updateLayer(id, "feather") { it.copy(maskFeather = v) } }, format = ::percent, help = Help.SOFT_EDGE)
+      LabeledSlider(
+        "Soft edge", layer.maskFeather, 0f..1f, { v -> editor.updateLayer(id, "feather") { it.copy(maskFeather = v) } }, format = ::percent,
+        help = Help.SOFT_EDGE,
+      )
     }
   }
 
-  TransformSection(vm, layer, all)
+  TransformSection(editor, layer, all)
 
   colorTarget?.let { (initial, apply) ->
     ColorPickerDialog(initial, onDismiss = { colorTarget = null }, onPick = { c ->
@@ -376,7 +449,9 @@ fun EditPanel(vm: MainViewModel, project: Project, layer: Layer?, pick: (String?
 }
 
 @Composable
-private fun MediaSection(vm: MainViewModel, project: Project, layer: Layer, pick: (String?) -> Unit, all: Boolean) {
+private fun MediaSection(
+  editor: ProjectEditor, media: MediaActions, photos: PhotoEditing, project: Project, layer: Layer, pick: (String?) -> Unit, all: Boolean,
+) {
   val id = layer.id
   val asset = project.asset(layer.assetId)
   SectionTitle("Media")
@@ -388,7 +463,7 @@ private fun MediaSection(vm: MainViewModel, project: Project, layer: Layer, pick
     }
   } else {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      val img = rememberImageFile(vm.importer.thumbFile(asset.id))
+      val img = rememberImageFile(Thumbnails.file(media.storage, asset.id))
       val m = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
       if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = m) else Box(m) { Icon(Icons.Default.ImageIcon, null, Modifier.align(Alignment.Center)) }
       Column(Modifier.weight(1f).padding(start = 10.dp)) {
@@ -402,7 +477,7 @@ private fun MediaSection(vm: MainViewModel, project: Project, layer: Layer, pick
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
       OutlinedButton(onClick = { pick(id) }) { Text("Replace") }
       if (asset.kind == AssetKind.IMAGE) {
-        OutlinedButton(onClick = { vm.openPhotoEditor(id) }) {
+        OutlinedButton(onClick = { photos.open(id) }) {
           Icon(Icons.Default.AutoFixHigh, null, Modifier.size(18.dp))
           Spacer(Modifier.width(4.dp))
           Text("Edit photo")
@@ -410,38 +485,58 @@ private fun MediaSection(vm: MainViewModel, project: Project, layer: Layer, pick
         HelpIcon(Help.EDIT_PHOTO, Modifier.align(Alignment.CenterVertically), about = "Edit photo")
       }
       if (asset.kind == AssetKind.VIDEO) {
-        OutlinedButton(onClick = { vm.requestReprepare(layer) }) { Text("Trim & loop") }
+        OutlinedButton(onClick = { media.requestReprepare(layer) }) { Text("Trim & loop") }
         HelpIcon(Help.TRIM_LOOP, Modifier.align(Alignment.CenterVertically), about = "Trim and loop")
       }
     }
   }
   SectionTitle("Fit", help = Help.FIT)
-  ChipRow(Fit.entries, layer.fit, { if (it == Fit.BLUR_FILL) "Blur fill" else nice(it.name) }, { f -> vm.updateLayer(id, null) { it.copy(fit = f) } })
+  ChipRow(Fit.entries, layer.fit, { if (it == Fit.BLUR_FILL) "Blur fill" else nice(it.name) }, { f -> editor.updateLayer(id, null) { it.copy(fit = f) } })
   if (layer.fit == Fit.COVER) {
     SectionTitle("When it moves", help = Help.EDGES)
-    ChipRow(listOf(EdgeMode.MIRROR, EdgeMode.ZOOM), layer.edges, { if (it == EdgeMode.MIRROR) "Keep size" else "Zoom in" }, { m -> vm.updateLayer(id, null) { it.copy(edges = m) } })
+    ChipRow(
+      listOf(EdgeMode.MIRROR, EdgeMode.ZOOM), layer.edges, { if (it == EdgeMode.MIRROR) "Keep size" else "Zoom in" },
+      { m -> editor.updateLayer(id, null) { it.copy(edges = m) } },
+    )
   }
   if (all && asset?.kind == AssetKind.VIDEO) {
-    LabeledSlider("Playback speed", layer.playbackSpeed, 0.25f..3f, { v -> vm.updateLayer(id, "speed") { it.copy(playbackSpeed = v) } }, format = { "%.2fx".format(it) }, help = Help.PLAYBACK_SPEED)
+    LabeledSlider(
+      "Playback speed", layer.playbackSpeed, 0.25f..3f, { v -> editor.updateLayer(id, "speed") { it.copy(playbackSpeed = v) } },
+      format = { "%.2fx".format(it) }, help = Help.PLAYBACK_SPEED,
+    )
   }
 }
 
 @Composable
-private fun TransformSection(vm: MainViewModel, layer: Layer, all: Boolean) {
+private fun TransformSection(editor: ProjectEditor, layer: Layer, all: Boolean) {
   val id = layer.id
   val t = layer.transform
   SectionTitle("Position", help = Help.POSITION)
   Hint("Or drag, pinch and twist the layer in the preview.")
-  if (all) LabeledSlider("Left / right", t.x, -1f..1f, { v -> vm.updateLayer(id, "tx") { it.copy(transform = t.copy(x = v)) } }, format = ::percent, help = Help.POS_X)
-  if (all) LabeledSlider("Up / down", t.y, -1f..1f, { v -> vm.updateLayer(id, "ty") { it.copy(transform = t.copy(y = v)) } }, format = ::percent, help = Help.POS_Y)
-  LabeledSlider("Size", t.scale, 0.1f..4f, { v -> vm.updateLayer(id, "ts") { it.copy(transform = t.copy(scale = v)) } }, format = { "%.2fx".format(it) }, help = Help.POS_SIZE)
-  if (all) LabeledSlider("Turn", t.rotation, -180f..180f, { v -> vm.updateLayer(id, "tr") { it.copy(transform = t.copy(rotation = v)) } }, format = { "${it.roundToInt()}°" }, help = Help.POS_TURN)
-  LabeledSlider("Opacity", t.opacity, 0f..1f, { v -> vm.updateLayer(id, "to") { it.copy(transform = t.copy(opacity = v)) } }, format = ::percent, help = Help.OPACITY)
+  if (all) LabeledSlider(
+    "Left / right", t.x, -1f..1f, { v -> editor.updateLayer(id, "tx") { it.copy(transform = t.copy(x = v)) } }, format = ::percent,
+    help = Help.POS_X,
+  )
+  if (all) LabeledSlider(
+    "Up / down", t.y, -1f..1f, { v -> editor.updateLayer(id, "ty") { it.copy(transform = t.copy(y = v)) } }, format = ::percent, help = Help.POS_Y,
+  )
+  LabeledSlider(
+    "Size", t.scale, 0.1f..4f, { v -> editor.updateLayer(id, "ts") { it.copy(transform = t.copy(scale = v)) } }, format = { "%.2fx".format(it) },
+    help = Help.POS_SIZE,
+  )
+  if (all) LabeledSlider(
+    "Turn", t.rotation, -180f..180f, { v -> editor.updateLayer(id, "tr") { it.copy(transform = t.copy(rotation = v)) } },
+    format = { "${it.roundToInt()}°" }, help = Help.POS_TURN,
+  )
+  LabeledSlider(
+    "Opacity", t.opacity, 0f..1f, { v -> editor.updateLayer(id, "to") { it.copy(transform = t.copy(opacity = v)) } }, format = ::percent,
+    help = Help.OPACITY,
+  )
   if (all) {
     SectionTitle("Blend", help = Help.BLEND)
-    ChipRow(BlendMode.entries, layer.blend, { nice(it.name) }, { b -> vm.updateLayer(id, null) { it.copy(blend = b) } })
+    ChipRow(BlendMode.entries, layer.blend, { nice(it.name) }, { b -> editor.updateLayer(id, null) { it.copy(blend = b) } })
   }
-  OutlinedButton(onClick = { vm.updateLayer(id, null) { it.copy(transform = Transform()) } }, modifier = Modifier.padding(top = 8.dp)) { Text("Reset position") }
+  OutlinedButton(onClick = { editor.updateLayer(id, null) { it.copy(transform = Transform()) } }, modifier = Modifier.padding(top = 8.dp)) { Text("Reset position") }
 }
 
 private val EFFECT_PRESETS: List<Pair<String, Effects>> = listOf(
@@ -458,7 +553,7 @@ private val EFFECT_PRESETS: List<Pair<String, Effects>> = listOf(
 )
 
 @Composable
-fun EffectsPanel(vm: MainViewModel, layer: Layer?, all: Boolean) {
+fun EffectsPanel(editor: ProjectEditor, layer: Layer?, all: Boolean) {
   if (layer == null) return NoLayer()
   if (layer.type == LayerType.GRADIENT || layer.type == LayerType.PARTICLES) {
     Hint("Effects work on photos, videos and text. Gradients and particles have their own settings in Edit.")
@@ -469,8 +564,8 @@ fun EffectsPanel(vm: MainViewModel, layer: Layer?, all: Boolean) {
   var tintPicker by remember(id) { mutableStateOf(false) }
   var outlinePicker by remember(id) { mutableStateOf(false) }
   SectionTitle("Looks", help = Help.LOOKS)
-  ChipRow(EFFECT_PRESETS, EFFECT_PRESETS.firstOrNull { it.second == e }, { it.first }, { p -> vm.updateLayer(id, null) { it.copy(effects = p.second) } })
-  fun set(key: String, f: (Effects) -> Effects) = vm.updateLayer(id, key) { it.copy(effects = f(it.effects)) }
+  ChipRow(EFFECT_PRESETS, EFFECT_PRESETS.firstOrNull { it.second == e }, { it.first }, { p -> editor.updateLayer(id, null) { it.copy(effects = p.second) } })
+  fun set(key: String, f: (Effects) -> Effects) = editor.updateLayer(id, key) { it.copy(effects = f(it.effects)) }
   SectionTitle("Light and colour")
   LabeledSlider("Brightness", e.brightness, -1f..1f, { v -> set("br") { it.copy(brightness = v) } }, format = ::signedPercent, help = Help.BRIGHTNESS)
   if (all) LabeledSlider("Contrast", e.contrast, 0f..2f, { v -> set("co") { it.copy(contrast = v) } }, format = ::vsNormal, help = Help.CONTRAST)
@@ -488,21 +583,31 @@ fun EffectsPanel(vm: MainViewModel, layer: Layer?, all: Boolean) {
   if (all) LabeledSlider("Pixelate", e.pixelate, 0f..1f, { v -> set("px") { it.copy(pixelate = v) } }, format = ::percent, help = Help.PIXELATE)
   if (all) LabeledSlider("Colour split", e.chromatic, 0f..1f, { v -> set("ch") { it.copy(chromatic = v) } }, format = ::percent, help = Help.COLOUR_SPLIT)
   if (all) LabeledSlider("Wave", e.wave, 0f..1f, { v -> set("wa") { it.copy(wave = v) } }, format = ::percent, help = Help.WAVE)
-  if (all && e.wave > 0f) LabeledSlider("Wave speed", e.waveSpeed, 0f..4f, { v -> set("ws") { it.copy(waveSpeed = v) } }, format = ::times, help = Help.WAVE_SPEED)
+  if (all && e.wave > 0f) LabeledSlider(
+    "Wave speed", e.waveSpeed, 0f..4f, { v -> set("ws") { it.copy(waveSpeed = v) } }, format = ::times, help = Help.WAVE_SPEED,
+  )
   if (all) SectionTitle("Cut-out effects", help = Help.OUTLINE)
   if (all) Row(verticalAlignment = Alignment.CenterVertically) {
-    LabeledSlider("Outline / glow", e.outline, 0f..1f, { v -> set("ol") { it.copy(outline = v) } }, Modifier.weight(1f), format = { if (it == 0f) "Off" else percent(it) })
+    LabeledSlider(
+      "Outline / glow", e.outline, 0f..1f, { v -> set("ol") { it.copy(outline = v) } }, Modifier.weight(1f),
+      format = { if (it == 0f) "Off" else percent(it) },
+    )
     Spacer(Modifier.width(10.dp))
     ColorSwatch(e.outlineColor, onClick = { outlinePicker = true })
   }
   if (all && e.outline > 0f) {
     LabeledSlider("Glow softness", e.outlineSoftness, 0f..1f, { v -> set("os") { it.copy(outlineSoftness = v) } }, format = ::percent, help = Help.OUTLINE_SOFT)
   }
-  if (all) LabeledSlider("Shadow", e.shadow, 0f..1f, { v -> set("sh") { it.copy(shadow = v) } }, format = { if (it == 0f) "Off" else percent(it) }, help = Help.SHADOW)
+  if (all) LabeledSlider(
+    "Shadow", e.shadow, 0f..1f, { v -> set("sh") { it.copy(shadow = v) } }, format = { if (it == 0f) "Off" else percent(it) }, help = Help.SHADOW,
+  )
   if (all && e.shadow > 0f) {
-    SwitchRow("Shadow follows tilt", e.shadowFollowsTilt, { v -> vm.updateLayer(id, null) { it.copy(effects = it.effects.copy(shadowFollowsTilt = v)) } }, help = Help.SHADOW_TILT)
+    SwitchRow(
+      "Shadow follows tilt", e.shadowFollowsTilt,
+      { v -> editor.updateLayer(id, null) { it.copy(effects = it.effects.copy(shadowFollowsTilt = v)) } }, help = Help.SHADOW_TILT,
+    )
   }
-  OutlinedButton(onClick = { vm.updateLayer(id, null) { it.copy(effects = Effects()) } }, modifier = Modifier.padding(top = 8.dp)) { Text("Reset effects") }
+  OutlinedButton(onClick = { editor.updateLayer(id, null) { it.copy(effects = Effects()) } }, modifier = Modifier.padding(top = 8.dp)) { Text("Reset effects") }
   if (outlinePicker) {
     ColorPickerDialog(e.outlineColor, onDismiss = { outlinePicker = false }, onPick = { c ->
       set("oc") { it.copy(outlineColor = c, outline = if (it.outline == 0f) 0.3f else it.outline) }

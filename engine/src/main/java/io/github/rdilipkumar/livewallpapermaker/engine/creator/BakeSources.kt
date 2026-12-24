@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.view.Surface
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
+import io.github.rdilipkumar.livewallpapermaker.engine.media.videoTrack
 import java.io.File
 import java.io.IOException
 import kotlin.math.max
@@ -71,13 +72,7 @@ internal class VideoBakeSource(
     }, callbackHandler)
     surface = Surface(surfaceTexture)
     extractor.setDataSource(file.path)
-    var track = -1
-    for (i in 0 until extractor.trackCount) {
-      if (extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
-        track = i
-        break
-      }
-    }
+    val track = extractor.videoTrack()
     if (track < 0) {
       release()
       throw IOException("No video track")

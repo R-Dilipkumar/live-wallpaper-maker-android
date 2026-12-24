@@ -5,8 +5,10 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.SystemClock
 import android.view.Surface
 import java.io.File
+import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -18,6 +20,7 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
   private val muxer: MediaMuxer
   private var track = -1
   private var started = false
+  private var closed = false
   private val info = MediaCodec.BufferInfo()
   var framesWritten = 0; private set
 
@@ -40,15 +43,16 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
     }
   }
 
-  /** Moves finished frames into the file. With [endOfStream], waits for the very last one. */
+  /** Moves finished frames into the file. With [endOfStream], waits for the very last one or throws. */
   fun drain(endOfStream: Boolean) {
     if (endOfStream) codec.signalEndOfInputStream()
-    var tries = 0
+    var deadline = SystemClock.uptimeMillis() + STALL_MS
     while (true) {
       val idx = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000 else 0)
       when {
         idx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-          if (!endOfStream || ++tries > 500) return
+          if (!endOfStream) return
+          if (SystemClock.uptimeMillis() > deadline) throw IOException("The phone's video encoder stopped before the end")
         }
         idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
           check(!started) { "Encoder format changed twice" }
@@ -57,6 +61,7 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
           started = true
         }
         idx >= 0 -> {
+          deadline = SystemClock.uptimeMillis() + STALL_MS
           val buf = codec.getOutputBuffer(idx)
           val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
           if (buf != null && info.size > 0 && started && !isConfig) {
@@ -72,29 +77,33 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
     }
   }
 
+  /** Completes the file. Throws if anything is missing from it. */
   fun finish() {
-    try {
-      drain(true)
-    } finally {
-      runCatching { codec.stop() }
-      runCatching { codec.release() }
-      runCatching { inputSurface.release() }
-      if (started) runCatching { muxer.stop() }
-      runCatching { muxer.release() }
-    }
+    drain(true)
+    if (framesWritten == 0) throw IOException("The phone's video encoder gave no pictures")
+    muxer.stop() // writes the index; without it the file can't be played
+    closed = true
+    release()
   }
 
+  /** Gives up: whatever state things are in, frees them and removes the file. */
   fun cancel() {
-    runCatching { codec.stop() }
-    runCatching { codec.release() }
-    runCatching { inputSurface.release() }
-    if (started) runCatching { muxer.stop() }
-    runCatching { muxer.release() }
+    if (started && !closed) runCatching { muxer.stop() }
+    release()
     outFile.delete()
+  }
+
+  /** The file is already complete or being thrown away, so errors while letting go don't matter. */
+  private fun release() {
+    runCatching { codec.stop() }
+    codec.release()
+    inputSurface.release()
+    runCatching { muxer.release() }
   }
 
   companion object {
     const val MIME = "video/avc"
+    private const val STALL_MS = 5000L
 
     /**
      * Output size: same shape as the source, short side at most [maxShortSide], long side at most 2560,
@@ -151,7 +160,7 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
       return if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createEncoderByType(MIME)
     }
 
-    private fun round16(v: Float): Int = max(16, (v / 16f).roundToInt() * 16)
+    fun round16(v: Float): Int = max(16, (v / 16f).roundToInt() * 16)
 
     fun bitrateFor(w: Int, h: Int, fps: Int): Int = (w.toLong() * h * fps * 0.12).toLong().coerceIn(1_500_000L, 14_000_000L).toInt()
   }

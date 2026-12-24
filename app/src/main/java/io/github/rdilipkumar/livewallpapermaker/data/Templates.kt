@@ -162,7 +162,10 @@ object Templates {
             "Forest",
             gradient(listOf(0xFF03140F, 0xFF0D2B1F, 0xFF173F2A), radial = true),
             particles(ParticleKind.BOKEH, 18, color = 0xFF7BE495, size = 1.4f, speed = 0.4f, blend = BlendMode.SCREEN, motion = Motion(tiltDepth = 0.03f)),
-            particles(ParticleKind.FIREFLIES, 70, color = 0xFFE9FF70, size = 1f, speed = 1f, blend = BlendMode.ADD, motion = Motion(tiltDepth = 0.09f, swipeDepth = 0.1f)),
+            particles(
+              ParticleKind.FIREFLIES, 70, color = 0xFFE9FF70, size = 1f, speed = 1f, blend = BlendMode.ADD,
+              motion = Motion(tiltDepth = 0.09f, swipeDepth = 0.1f),
+            ),
           ),
         ),
         settings = PlaybackSettings(touch = TouchEffect(TouchKind.SPARKLES, 0xFFE9FF70.toInt())),
@@ -203,7 +206,10 @@ object Templates {
       project(
         "3D slideshow",
         (1..3).map { i ->
-          scene("Slide $i", slot("Slide $i", Motion(preset = MotionPreset.KEN_BURNS, presetAmount = 0.5f, presetPeriodSec = 20f, swipeDepth = 0.04f)), transition = t)
+          scene(
+            "Slide $i", slot("Slide $i", Motion(preset = MotionPreset.KEN_BURNS, presetAmount = 0.5f, presetPeriodSec = 20f, swipeDepth = 0.04f)),
+            transition = t,
+          )
         },
         SceneSwitching(timerSec = 20, onDoubleTap = true),
       )

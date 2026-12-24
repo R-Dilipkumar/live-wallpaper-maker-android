@@ -74,9 +74,11 @@ class FeaturesDeviceTest {
 
   @After
   fun tearDown() {
+    renderer.clearSurface()
     renderer.release()
-    reader.close()
     readerThread.quitSafely()
+    readerThread.join() // it may still be reading the last picture
+    reader.close()
   }
 
   private fun start(project: Project) {
@@ -125,11 +127,12 @@ class FeaturesDeviceTest {
       frames.set(0)
       start(Project("t-$kind", scenes = listOf(Scene("s", layers = listOf(stripes))), settings = PlaybackSettings(touch = TouchEffect(kind, 0xFFFF00FF.toInt(), 1.5f))))
       assertTrue(waitFrames(1))
-      Thread.sleep(300)
+      // Longer than any effect lasts: a tap on a wallpaper that has been still for a while must play in full.
+      Thread.sleep(2500)
       val idle = frames.get()
       val before = lastPixels!!.clone()
       renderer.touch(w / 8f + 10f, h / 2f)
-      Thread.sleep(250)
+      Thread.sleep(500)
       val during = frames.get() - idle
       assertTrue("$kind drew only $during frames", during >= 3)
       // The glow lights the spot it was tapped (ripples and sparks are checked by eye in the emulator).

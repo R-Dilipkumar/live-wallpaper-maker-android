@@ -1,5 +1,6 @@
 package io.github.rdilipkumar.livewallpapermaker.engine
 
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.BakeOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.LoopBaker
@@ -12,6 +13,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CancellationException
 
 @RunWith(AndroidJUnit4::class)
@@ -89,7 +91,7 @@ class BakerDeviceTest {
     try {
       val (_, hdr) = bake("hdr_hlg.mp4", BakeOptions(loop = LoopStyle.NONE), out = "hdr.mp4")
       assertTrue(hdr.frames > 30)
-    } catch (e: java.io.IOException) {
+    } catch (e: IOException) {
       assertTrue(e.message!!, e.message!!.contains("can't decode") || e.message!!.contains("stopped working"))
       assertFalse(File(dir, "hdr.mp4").exists())
     }
@@ -127,14 +129,14 @@ class BakerDeviceTest {
   fun remuxKeepsRotationAndTrims() {
     val src = TestFiles.asset("fps60_7s.mp4", dir)
     val out = File(dir, "src-copy.mp4")
-    val offset = Remuxer.copyVideo(TestFiles.target, android.net.Uri.fromFile(src), 2000, 4000, out)
+    val offset = Remuxer.copyVideo(TestFiles.target, Uri.fromFile(src), 2000, 4000, out)
     assertTrue("offset $offset", offset in 0..2000)
     val info = TestFiles.inspect(out)
     assertTrue("copy ${info.durationMs}", info.durationMs in 2000..4600)
     val rotated = File(dir, "rot-copy.mp4")
-    Remuxer.copyVideo(TestFiles.target, android.net.Uri.fromFile(TestFiles.asset("portrait_rot90.mp4", dir)), 0, 0, rotated)
+    Remuxer.copyVideo(TestFiles.target, Uri.fromFile(TestFiles.asset("portrait_rot90.mp4", dir)), 0, 0, rotated)
     assertEquals(90, TestFiles.inspect(rotated).rotation)
-    val probe = Remuxer.probe(TestFiles.target, android.net.Uri.fromFile(rotated))
+    val probe = Remuxer.probe(TestFiles.target, Uri.fromFile(rotated))
     assertTrue(probe.height > probe.width)
   }
 }

@@ -6,6 +6,9 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.AssetKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
 import io.github.rdilipkumar.livewallpapermaker.engine.model.PhotoEdit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ProjectJson
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.MaskFile
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.MaskRect
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.Masks
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +37,7 @@ class MaskOpsTest {
   @Test
   fun brushPaintsAndErasesWithoutBuildingUp() {
     val m = ByteArray(100 * 100)
-    val changed = MaskOps.Rect()
+    val changed = MaskRect()
     MaskOps.dab(m, 100, 100, 50f, 50f, 10f, 1f, add = true, changed = changed)
     assertEquals(255, v(m, 50 * 100 + 50))
     assertEquals(0, v(m, 50 * 100 + 65))
@@ -195,10 +198,10 @@ class MaskOpsTest {
     assertEquals(listOf(0, 50, 0, 50), i.map { it.toInt() and 0xFF })
     assertTrue(MaskOps.isEmpty(ByteArray(10)))
     assertFalse(MaskOps.isEmpty(a))
-    val box = MaskOps.bounds(ByteArray(100).also { it[3 * 10 + 4] = 255.toByte(); it[6 * 10 + 7] = 255.toByte() }, 10, 10)
+    val box = Masks.bounds(ByteArray(100).also { it[3 * 10 + 4] = 255.toByte(); it[6 * 10 + 7] = 255.toByte() }, 10, 10)
     assertNotNull(box)
     assertEquals(listOf(4, 3, 8, 7), listOf(box!!.l, box.t, box.r, box.b))
-    assertNull(MaskOps.bounds(ByteArray(100), 10, 10))
+    assertNull(Masks.bounds(ByteArray(100), 10, 10))
   }
 
   @Test

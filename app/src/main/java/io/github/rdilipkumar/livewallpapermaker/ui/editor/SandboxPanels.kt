@@ -40,10 +40,11 @@ import io.github.rdilipkumar.livewallpapermaker.ui.Help
 import io.github.rdilipkumar.livewallpapermaker.ui.HelpIcon
 import io.github.rdilipkumar.livewallpapermaker.ui.Hint
 import io.github.rdilipkumar.livewallpapermaker.ui.LabeledSlider
-import io.github.rdilipkumar.livewallpapermaker.ui.MainViewModel
 import io.github.rdilipkumar.livewallpapermaker.ui.SectionTitle
 import io.github.rdilipkumar.livewallpapermaker.ui.SwitchRow
+import io.github.rdilipkumar.livewallpapermaker.ui.nice
 import io.github.rdilipkumar.livewallpapermaker.ui.percent
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // ---------------- Reactions ----------------
@@ -74,8 +75,8 @@ private fun inputRange(i: ReactInput) = when (i) {
 }
 
 private fun inputFormat(i: ReactInput, v: Float): String = when (i) {
-  ReactInput.TILT_SIDE -> if (v == 0f) "upright" else "${(kotlin.math.abs(v) * 24).roundToInt()}° ${if (v < 0) "left" else "right"}"
-  ReactInput.TILT_FORWARD -> if (v == 0f) "upright" else "${(kotlin.math.abs(v) * 24).roundToInt()}° ${if (v < 0) "back" else "forward"}"
+  ReactInput.TILT_SIDE -> if (v == 0f) "upright" else "${(abs(v) * 24).roundToInt()}° ${if (v < 0) "left" else "right"}"
+  ReactInput.TILT_FORWARD -> if (v == 0f) "upright" else "${(abs(v) * 24).roundToInt()}° ${if (v < 0) "back" else "forward"}"
   ReactInput.SWIPE -> if (v <= 0f) "first page" else if (v >= 1f) "last page" else percent(v)
   ReactInput.TIME_OF_DAY -> "%02d:%02d".format(v.toInt() % 24, ((v - v.toInt()) * 60).roundToInt().coerceAtMost(59))
 }
@@ -129,11 +130,11 @@ private val REACTION_PRESETS = listOf(
 
 /** Sandbox rules for one layer: "when this input moves, change that". */
 @Composable
-fun ReactionsSection(vm: MainViewModel, layer: Layer) {
+fun ReactionsSection(editor: ProjectEditor, layer: Layer) {
   val id = layer.id
   var menu by remember { mutableStateOf(false) }
   fun setAt(i: Int, key: String?, f: (Reaction) -> Reaction) =
-    vm.updateLayer(id, key?.let { "r$i-$it" }) { l -> l.copy(reactions = l.reactions.toMutableList().also { it[i] = f(it[i]) }) }
+    editor.updateLayer(id, key?.let { "r$i-$it" }) { l -> l.copy(reactions = l.reactions.toMutableList().also { it[i] = f(it[i]) }) }
 
   Row(verticalAlignment = Alignment.CenterVertically) {
     SectionTitle("Reactions", Modifier.weight(1f), help = Help.REACTIONS)
@@ -146,7 +147,7 @@ fun ReactionsSection(vm: MainViewModel, layer: Layer) {
         REACTION_PRESETS.forEach { (name, r) ->
           DropdownMenuItem(text = { Text(name) }, onClick = {
             menu = false
-            vm.updateLayer(id, null) { it.copy(reactions = it.reactions + r) }
+            editor.updateLayer(id, null) { it.copy(reactions = it.reactions + r) }
           })
         }
       }
@@ -159,7 +160,7 @@ fun ReactionsSection(vm: MainViewModel, layer: Layer) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text("When…", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
           HelpIcon(Help.REACT_INPUT, about = "What it reacts to")
-          IconButton(onClick = { vm.updateLayer(id, null) { l -> l.copy(reactions = l.reactions.filterIndexed { j, _ -> j != i }) } }) {
+          IconButton(onClick = { editor.updateLayer(id, null) { l -> l.copy(reactions = l.reactions.filterIndexed { j, _ -> j != i }) } }) {
             Icon(Icons.Default.Delete, "Remove this reaction")
           }
         }
@@ -182,7 +183,10 @@ fun ReactionsSection(vm: MainViewModel, layer: Layer) {
         LabeledSlider("from", r.outFrom, or, { v -> setAt(i, "of") { it.copy(outFrom = v) } }, format = { outputFormat(r.output, it) })
         LabeledSlider("to", r.outTo, or, { v -> setAt(i, "ot") { it.copy(outTo = v) } }, format = { outputFormat(r.output, it) })
         Row(verticalAlignment = Alignment.CenterVertically) {
-          ChipRow(Easing.entries, r.easing, { it.name.lowercase().replace('_', ' ').replaceFirstChar { c -> c.uppercase() } }, { e -> setAt(i, null) { it.copy(easing = e) } }, Modifier.weight(1f))
+          ChipRow(
+            Easing.entries, r.easing, { it.name.lowercase().replace('_', ' ').replaceFirstChar { c -> c.uppercase() } },
+            { e -> setAt(i, null) { it.copy(easing = e) } }, Modifier.weight(1f),
+          )
           HelpIcon(Help.KEY_EASING, about = "Easing")
         }
       }
@@ -198,26 +202,38 @@ private val TILT_LOOKS = listOf(
 )
 
 @Composable
-fun TiltScenesSection(vm: MainViewModel, project: Project, sim: PreviewSim, playing: Boolean, onPlay: () -> Unit) {
+fun TiltScenesSection(editor: ProjectEditor, project: Project, sim: PreviewSim, playing: Boolean, onPlay: () -> Unit) {
   val t = project.switching.byTilt
   SectionTitle("Tilt to switch scenes", help = Help.TILT_SCENES)
-  SwitchRow("Tilt the phone to change the wallpaper", t != null, { on -> vm.updateSwitching("tilt") { it.copy(byTilt = if (on) TiltSwitch() else null) } })
+  SwitchRow("Tilt the phone to change the wallpaper", t != null, { on -> editor.updateSwitching("tilt") { it.copy(byTilt = if (on) TiltSwitch() else null) } })
   if (t == null) return
-  fun set(key: String?, f: (TiltSwitch) -> TiltSwitch) = vm.updateSwitching("tilt-${key ?: "x"}") { it.copy(byTilt = f(it.byTilt ?: TiltSwitch())) }
+  fun set(key: String?, f: (TiltSwitch) -> TiltSwitch) = editor.updateSwitching("tilt-${key ?: "x"}") { it.copy(byTilt = f(it.byTilt ?: TiltSwitch())) }
   val count = project.scenes.count { !it.isIntro }
   if (count < 2) Hint("Add at least two scenes (+ above). The first shows upright, the next ones as you tilt further.")
   Row(verticalAlignment = Alignment.CenterVertically) {
-    ChipRow(listOf(false, true), t.bothWays, { if (it) "Left to right" else "Further = next" }, { v -> set(null) { it.copy(bothWays = v) } }, Modifier.weight(1f))
+    ChipRow(
+      listOf(false, true), t.bothWays, { if (it) "Left to right" else "Further = next" }, { v -> set(null) { it.copy(bothWays = v) } },
+      Modifier.weight(1f),
+    )
     HelpIcon(Help.TILT_WAY, about = "How tilting switches")
   }
   Row(verticalAlignment = Alignment.CenterVertically) {
     ChipRow(listOf(false, true), t.forward, { if (it) "Forward / back" else "Sideways" }, { v -> set(null) { it.copy(forward = v) } }, Modifier.weight(1f))
     HelpIcon(Help.TILT_AXIS, about = "Which way to tilt")
   }
-  LabeledSlider("Tilt to reach the last scene", t.angleDeg, 10f..60f, { v -> set("angle") { it.copy(angleDeg = v.roundToInt().toFloat()) } }, format = { "${it.roundToInt()}°" }, help = Help.TILT_ANGLE)
-  LabeledSlider("Blend", t.softness, 0f..1f, { v -> set("soft") { it.copy(softness = v) } }, format = { if (it < 0.03f) "Snap" else percent(it) }, help = Help.TILT_SOFT)
+  LabeledSlider(
+    "Tilt to reach the last scene", t.angleDeg, 10f..60f, { v -> set("angle") { it.copy(angleDeg = v.roundToInt().toFloat()) } },
+    format = { "${it.roundToInt()}°" }, help = Help.TILT_ANGLE,
+  )
+  LabeledSlider(
+    "Blend", t.softness, 0f..1f, { v -> set("soft") { it.copy(softness = v) } }, format = { if (it < 0.03f) "Snap" else percent(it) },
+    help = Help.TILT_SOFT,
+  )
   Row(verticalAlignment = Alignment.CenterVertically) {
-    ChipRow(TILT_LOOKS, t.look, { if (it == TransitionType.FLIP_3D) "3D flip" else it.name.lowercase().replace('_', ' ').replaceFirstChar { c -> c.uppercase() } }, { l -> set(null) { it.copy(look = l) } }, Modifier.weight(1f))
+    ChipRow(
+      TILT_LOOKS, t.look, { if (it == TransitionType.FLIP_3D) "3D flip" else nice(it.name) }, { l -> set(null) { it.copy(look = l) } },
+      Modifier.weight(1f),
+    )
     HelpIcon(Help.TILT_LOOK, about = "Switch look")
   }
   if (!playing) {

@@ -98,7 +98,7 @@ object Geometry {
     cx += input.tiltX * m.tiltDepth * screenW
     cy += input.tiltY * m.tiltDepth * screenH
 
-    val p = presetOffsets(m.preset, m.presetAmount, m.presetPeriodSec, input.timeSec)
+    val p = presetOffsets(m.preset, m.presetAmount, m.presetPeriodSec, input.timeSec, m.presetReverse)
     cx += p.dx * screenW
     cy += p.dy * screenH
     scale *= p.scale
@@ -172,7 +172,7 @@ object Geometry {
     val opacity: Float = 1f,
   )
 
-  fun presetOffsets(preset: MotionPreset, amount: Float, periodSec: Float, timeSec: Float): PresetOffsets {
+  fun presetOffsets(preset: MotionPreset, amount: Float, periodSec: Float, timeSec: Float, reverse: Boolean = false): PresetOffsets {
     if (preset == MotionPreset.NONE) return PresetOffsets()
     val period = max(0.5f, periodSec)
     val a = amount.coerceIn(0f, 1f)
@@ -189,7 +189,7 @@ object Geometry {
       MotionPreset.FLOAT -> PresetOffsets(dy = 0.025f * a * wave)
       MotionPreset.PULSE -> PresetOffsets(scale = 1f + 0.06f * a * wave)
       MotionPreset.SWAY -> PresetOffsets(rotation = 10f * a * wave)
-      MotionPreset.SPIN -> PresetOffsets(rotation = 360f * (timeSec / period) * (if (a >= 0.5f) 1f else -1f))
+      MotionPreset.SPIN -> PresetOffsets(rotation = 360f * (timeSec / period) * (if (reverse) -1f else 1f))
       MotionPreset.BREATHE -> PresetOffsets(opacity = 1f - 0.7f * a * rise)
       MotionPreset.DRIFT -> PresetOffsets(
         dx = 0.05f * a * wave,

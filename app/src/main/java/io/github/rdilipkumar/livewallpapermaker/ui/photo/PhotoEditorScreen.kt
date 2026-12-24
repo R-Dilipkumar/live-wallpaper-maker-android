@@ -1,5 +1,8 @@
 package io.github.rdilipkumar.livewallpapermaker.ui.photo
 
+import android.content.Context
+import android.graphics.Matrix
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -35,7 +38,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -65,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -88,10 +91,14 @@ import io.github.rdilipkumar.livewallpapermaker.ui.Help
 import io.github.rdilipkumar.livewallpapermaker.ui.HelpIcon
 import io.github.rdilipkumar.livewallpapermaker.ui.Hint
 import io.github.rdilipkumar.livewallpapermaker.ui.LabeledSlider
-import io.github.rdilipkumar.livewallpapermaker.ui.MainViewModel
 import io.github.rdilipkumar.livewallpapermaker.ui.SectionTitle
+import io.github.rdilipkumar.livewallpapermaker.ui.ShowMessages
 import io.github.rdilipkumar.livewallpapermaker.ui.SwitchRow
+import io.github.rdilipkumar.livewallpapermaker.ui.editor.liveLabel
 import io.github.rdilipkumar.livewallpapermaker.ui.percent
+import io.github.rdilipkumar.livewallpapermaker.ui.screenAspect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
@@ -118,8 +125,8 @@ private fun placement(session: PhotoEditSession, size: IntSize, view: ViewState)
 }
 
 /** Photo pixels -> screen. */
-private fun matrixOf(session: PhotoEditSession, p: Placement): android.graphics.Matrix {
-  val m = android.graphics.Matrix()
+private fun matrixOf(session: PhotoEditSession, p: Placement): Matrix {
+  val m = Matrix()
   val w = session.w.toFloat()
   val h = session.h.toFloat()
   when (session.geo.rotation) {
@@ -151,7 +158,7 @@ private fun toolLabel(t: PeTool) = when (t) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PhotoEditorScreen(vm: MainViewModel, session: PhotoEditSession) {
+fun PhotoEditorScreen(photos: PhotoEditing, session: PhotoEditSession, messages: Flow<String>, say: (String) -> Unit) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val snackbar = remember { SnackbarHostState() }
@@ -162,25 +169,26 @@ fun PhotoEditorScreen(vm: MainViewModel, session: PhotoEditSession) {
   var lastEraseTool by remember { mutableStateOf(PeTool.ERASE) }
   var lastSelectTool by remember { mutableStateOf(PeTool.SEL_BRUSH) }
   val foundPreviews = remember(session.found) { session.found.map { session.maskPreview(it.mask) } }
-  val saving by vm.photoSaving.collectAsStateWithLifecycle()
+  val saving by photos.saving.collectAsStateWithLifecycle()
 
-  LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
-  val close = { if (session.hasChanges) confirmClose = true else vm.closePhotoEditor(save = false) }
+  ShowMessages(messages, snackbar)
+  val close = { if (session.hasChanges) confirmClose = true else photos.close(save = false) }
   BackHandler(enabled = session.busy == null && !saving) { close() }
 
   fun run(block: suspend () -> Unit) = scope.launch {
     try {
       block()
-    } catch (e: kotlinx.coroutines.CancellationException) {
+    } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      vm.say(e.message ?: "That didn't work")
+      Log.e("LwmPhoto", "Photo editor action failed", e)
+      say(e.message ?: "That didn't work")
     }
   }
 
   fun autoSplit() = run {
     val n = session.autoSplit(context)
-    vm.say(
+    say(
       if (n == 0) "No clear person, animal or thing was found. Choose the parts yourself in Select."
       else "Made $n new layer${if (n == 1) "" else "s"} and filled in the background. Tap Done to add them.",
     )
@@ -213,7 +221,7 @@ fun PhotoEditorScreen(vm: MainViewModel, session: PhotoEditSession) {
           IconButton(onClick = { session.undo() }, enabled = session.canUndo && session.busy == null) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
           IconButton(onClick = { session.redo() }, enabled = session.canRedo && session.busy == null) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
           Button(
-            onClick = { if (session.hasChanges) vm.closePhotoEditor(save = true) else vm.closePhotoEditor(save = false) },
+            onClick = { photos.close(save = session.hasChanges) },
             enabled = session.busy == null && !saving,
             modifier = Modifier.padding(end = 8.dp),
           ) { Text("Done") }
@@ -230,7 +238,7 @@ fun PhotoEditorScreen(vm: MainViewModel, session: PhotoEditSession) {
             PeTool.SEL_WAND -> run { session.wandAt(x, y, erase = false) }
             PeTool.SEL_AUTO -> {
               val f = session.foundAt(x, y)
-              if (f != null) session.useFound(f) else if (session.found.isEmpty()) vm.say("Tap \"Find subjects\" first")
+              if (f != null) session.useFound(f) else if (session.found.isEmpty()) say("Tap \"Find subjects\" first")
             }
             else -> Unit
           }
@@ -241,7 +249,10 @@ fun PhotoEditorScreen(vm: MainViewModel, session: PhotoEditSession) {
         ) { Icon(Icons.Default.FitScreen, "Fit the photo", tint = Color.White) }
         val busy = session.busy ?: if (saving) "Saving" else null
         if (busy != null) {
-          Box(Modifier.fillMaxSize().background(Color(0x88000000)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }, contentAlignment = Alignment.Center) {
+          Box(
+            Modifier.fillMaxSize().background(Color(0x88000000)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } },
+            contentAlignment = Alignment.Center,
+          ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               CircularProgressIndicator()
               Spacer(Modifier.height(8.dp))
@@ -259,52 +270,12 @@ fun PhotoEditorScreen(vm: MainViewModel, session: PhotoEditSession) {
       Column(Modifier.fillMaxWidth().height(250.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
         if (session.areaMode != null) AreaPaintPanel(session, onFind = { run { session.findSubjects(context) } }) else when (session.tab) {
           PeTab.CROP -> CropPanel(session, context)
-          PeTab.ERASE -> {
-            SectionTitle("Erase", help = Help.PE_ERASE)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              ChipRow(ERASE_TOOLS, session.tool, ::toolLabel, { session.tool = it; lastEraseTool = it }, Modifier.weight(1f))
-              HelpIcon("• Erase: ${Help.PE_ERASE_BRUSH}\n• Restore: ${Help.PE_RESTORE_BRUSH}\n• Magic erase: ${Help.PE_MAGIC_ERASE}", about = "Erase tools")
-            }
-            ToolOptions(session)
-            SwitchRow("Show erased parts faintly", session.ghost, { session.ghost = it }, help = Help.PE_GHOST)
-            OutlinedButton(onClick = { session.restoreAll() }) { Text("Bring everything back") }
-          }
-          PeTab.SELECT -> {
-            SectionTitle("Choose a part", help = Help.PE_SELECT)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              ChipRow(SELECT_TOOLS, session.tool, ::toolLabel, { session.tool = it; lastSelectTool = it }, Modifier.weight(1f))
-              HelpIcon("• Brush: ${Help.PE_SEL_BRUSH}\n• Lasso: ${Help.PE_SEL_LASSO}\n• Magic wand: ${Help.PE_SEL_WAND}\n• Auto: ${Help.PE_SEL_AUTO}", about = "Selection tools")
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              ChipRow(listOf(true, false), session.selAdd, { if (it) "Add" else "Remove" }, { session.selAdd = it }, Modifier.weight(1f))
-              HelpIcon(Help.PE_SEL_MODE, about = "Add or remove")
-            }
-            if (session.tool == PeTool.SEL_AUTO) {
-              OutlinedButton(onClick = { run { session.findSubjects(context); if (session.found.isEmpty()) vm.say("Nothing clear was found; try the brush or magic wand") } }) { Text("Find subjects") }
-              if (session.found.isNotEmpty()) {
-                Hint("Tap a found part in the photo, or here:")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  session.found.forEachIndexed { i, f -> OutlinedButton(onClick = { session.useFound(f) }) { Text("Subject ${i + 1}", color = FOUND_TINTS[i % FOUND_TINTS.size]) } }
-                }
-              }
-            } else ToolOptions(session)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              TextButton(onClick = { session.selectAll() }) { Text("All") }
-              TextButton(onClick = { session.selectNone() }) { Text("None") }
-              TextButton(onClick = { session.invertSelection() }) { Text("Swap") }
-              TextButton(onClick = { session.selectVisible() }) { Text("What shows") }
-              HelpIcon(Help.PE_SEL_ALL + " What shows: chooses everything that's visible in this layer now.", about = "All, none, swap")
-            }
-            val on = !session.selectionEmpty
-            Action("New layer from this", Help.PE_NEW_LAYER, on, primary = true) { newLayerDialog = true }
-            FlowRow {
-              Action("Erase it", Help.PE_ERASE_SEL, on) { session.eraseSelection() }
-              Action("Keep only it", Help.PE_KEEP_SEL, on) { session.keepOnlySelection() }
-              Action("Fill it in", Help.PE_FILL_SEL, on) { run { session.fillSelection() } }
-              Action("Paint a colour", Help.PE_COLOUR_SEL, on) { colourDialog = true }
-            }
-            if (!on) Hint("Choose a part first: paint, draw around it, or tap it.")
-          }
+          PeTab.ERASE -> ErasePanel(session, onTool = { lastEraseTool = it })
+          PeTab.SELECT -> SelectPanel(
+            session, onTool = { lastSelectTool = it }, onNewLayer = { newLayerDialog = true }, onColour = { colourDialog = true },
+            onFind = { run { session.findSubjects(context); if (session.found.isEmpty()) say("Nothing clear was found; try the brush or magic wand") } },
+            onFill = { run { session.fillSelection() } },
+          )
           PeTab.EDGES -> EdgesPanel(session) { block -> run(block) }
           PeTab.LAYERS -> PartsPanel(session, onAutoSplit = { autoSplit() })
         }
@@ -317,37 +288,101 @@ fun PhotoEditorScreen(vm: MainViewModel, session: PhotoEditSession) {
       onDismissRequest = { confirmClose = false },
       title = { Text("Leave without saving?") },
       text = { Text("Your changes to this photo will be lost.") },
-      confirmButton = { TextButton(onClick = { confirmClose = false; vm.closePhotoEditor(save = false) }) { Text("Leave") } },
+      confirmButton = { TextButton(onClick = { confirmClose = false; photos.close(save = false) }) { Text("Leave") } },
       dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("Keep editing") } },
     )
   }
   if (newLayerDialog) {
-    var name by remember { mutableStateOf("Part ${session.parts.size + 1}") }
-    var takeOut by remember { mutableStateOf(true) }
-    AlertDialog(
-      onDismissRequest = { newLayerDialog = false },
-      title = { Text("New layer from this part") },
-      text = {
-        Column {
-          OutlinedTextField(name, { name = it.take(30) }, label = { Text("Name") }, singleLine = true)
-          SwitchRow("Take it out of this layer", takeOut, { takeOut = it }, "Fills the gap it leaves", help = Help.PE_TAKE_OUT)
-        }
-      },
-      confirmButton = {
-        TextButton(onClick = {
-          newLayerDialog = false
-          run {
-            if (session.newLayerFromSelection(name.ifBlank { "Part" }, takeOut)) vm.say("\"${name.ifBlank { "Part" }}\" will be added as a layer when you tap Done")
-            else vm.say("That part is empty or already erased")
-          }
-        }) { Text("Make layer") }
-      },
-      dismissButton = { TextButton(onClick = { newLayerDialog = false }) { Text("Cancel") } },
-    )
+    NewLayerDialog("Part ${session.parts.size + 1}", onDismiss = { newLayerDialog = false }) { name, takeOut ->
+      run {
+        say(
+          if (session.newLayerFromSelection(name, takeOut)) "\"$name\" will be added as a layer when you tap Done"
+          else "That part is empty or already erased",
+        )
+      }
+    }
   }
   if (colourDialog) {
     ColorPickerDialog(0xFF000000.toInt(), onDismiss = { colourDialog = false }, onPick = { c -> colourDialog = false; session.colourSelection(c) })
   }
+}
+
+@Composable
+private fun ErasePanel(session: PhotoEditSession, onTool: (PeTool) -> Unit) {
+  SectionTitle("Erase", help = Help.PE_ERASE)
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    ChipRow(ERASE_TOOLS, session.tool, ::toolLabel, { session.tool = it; onTool(it) }, Modifier.weight(1f))
+    HelpIcon("• Erase: ${Help.PE_ERASE_BRUSH}\n• Restore: ${Help.PE_RESTORE_BRUSH}\n• Magic erase: ${Help.PE_MAGIC_ERASE}", about = "Erase tools")
+  }
+  ToolOptions(session)
+  SwitchRow("Show erased parts faintly", session.ghost, { session.ghost = it }, help = Help.PE_GHOST)
+  OutlinedButton(onClick = { session.restoreAll() }) { Text("Bring everything back") }
+}
+
+@Composable
+private fun SelectPanel(
+  session: PhotoEditSession, onTool: (PeTool) -> Unit, onNewLayer: () -> Unit, onColour: () -> Unit, onFind: () -> Unit, onFill: () -> Unit,
+) {
+  SectionTitle("Choose a part", help = Help.PE_SELECT)
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    ChipRow(SELECT_TOOLS, session.tool, ::toolLabel, { session.tool = it; onTool(it) }, Modifier.weight(1f))
+    HelpIcon(
+      "• Brush: ${Help.PE_SEL_BRUSH}\n• Lasso: ${Help.PE_SEL_LASSO}\n• Magic wand: ${Help.PE_SEL_WAND}\n• Auto: ${Help.PE_SEL_AUTO}",
+      about = "Selection tools",
+    )
+  }
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    ChipRow(listOf(true, false), session.selAdd, { if (it) "Add" else "Remove" }, { session.selAdd = it }, Modifier.weight(1f))
+    HelpIcon(Help.PE_SEL_MODE, about = "Add or remove")
+  }
+  if (session.tool == PeTool.SEL_AUTO) {
+    OutlinedButton(onClick = onFind) { Text("Find subjects") }
+    if (session.found.isNotEmpty()) {
+      Hint("Tap a found part in the photo, or here:")
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        session.found.forEachIndexed { i, f -> OutlinedButton(onClick = { session.useFound(f) }) { Text("Subject ${i + 1}", color = FOUND_TINTS[i % FOUND_TINTS.size]) } }
+      }
+    }
+  } else ToolOptions(session)
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    TextButton(onClick = { session.selectAll() }) { Text("All") }
+    TextButton(onClick = { session.selectNone() }) { Text("None") }
+    TextButton(onClick = { session.invertSelection() }) { Text("Swap") }
+    TextButton(onClick = { session.selectVisible() }) { Text("What shows") }
+    HelpIcon(Help.PE_SEL_ALL + " What shows: chooses everything that's visible in this layer now.", about = "All, none, swap")
+  }
+  val on = !session.selectionEmpty
+  Action("New layer from this", Help.PE_NEW_LAYER, on, primary = true) { onNewLayer() }
+  FlowRow {
+    Action("Erase it", Help.PE_ERASE_SEL, on) { session.eraseSelection() }
+    Action("Keep only it", Help.PE_KEEP_SEL, on) { session.keepOnlySelection() }
+    Action("Fill it in", Help.PE_FILL_SEL, on) { onFill() }
+    Action("Paint a colour", Help.PE_COLOUR_SEL, on) { onColour() }
+  }
+  if (!on) Hint("Choose a part first: paint, draw around it, or tap it.")
+}
+
+@Composable
+private fun NewLayerDialog(suggested: String, onDismiss: () -> Unit, onMake: (name: String, takeOut: Boolean) -> Unit) {
+  var name by remember { mutableStateOf(suggested) }
+  var takeOut by remember { mutableStateOf(true) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("New layer from this part") },
+    text = {
+      Column {
+        OutlinedTextField(name, { name = it.take(30) }, label = { Text("Name") }, singleLine = true)
+        SwitchRow("Take it out of this layer", takeOut, { takeOut = it }, "Fills the gap it leaves", help = Help.PE_TAKE_OUT)
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = {
+        onDismiss()
+        onMake(name.ifBlank { "Part" }, takeOut)
+      }) { Text("Make layer") }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
 }
 
 @Composable
@@ -375,11 +410,8 @@ private fun ToolOptions(session: PhotoEditSession) {
 }
 
 @Composable
-private fun CropPanel(session: PhotoEditSession, context: android.content.Context) {
-  val screen = remember {
-    val b = context.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
-    min(b.width(), b.height()).toFloat() / max(b.width(), b.height())
-  }
+private fun CropPanel(session: PhotoEditSession, context: Context) {
+  val screen = remember { screenAspect(context) }
   SectionTitle("Crop", help = Help.PE_CROP)
   val shapes = listOf<Pair<String, Float?>>("Free" to null, "Screen" to screen, "Square" to 1f, "4:5" to 0.8f, "3:4" to 0.75f, "16:9" to 16f / 9f, "9:16" to 9f / 16f)
   Row(verticalAlignment = Alignment.CenterVertically) {
@@ -410,7 +442,10 @@ private fun EdgesPanel(session: PhotoEditSession, run: (suspend () -> Unit) -> U
     TextButton(onClick = { run { session.feather(soft) } }) { Text("Apply") }
   }
   Row(verticalAlignment = Alignment.CenterVertically) {
-    LabeledSlider("Move edge", move, -20f..20f, { move = it.roundToInt().toFloat() }, Modifier.weight(1f), format = { "${it.roundToInt()} px" }, help = Help.PE_GROW)
+    LabeledSlider(
+      "Move edge", move, -20f..20f, { move = it.roundToInt().toFloat() }, Modifier.weight(1f), format = { "${it.roundToInt()} px" },
+      help = Help.PE_GROW,
+    )
     TextButton(onClick = { run { session.growShrink(move) } }) { Text("Apply") }
   }
   FlowRow {
@@ -459,7 +494,7 @@ private fun PhotoCanvas(session: PhotoEditSession, view: ViewState, foundPreview
   val inErase = session.tab == PeTab.ERASE
 
   fun toPhoto(p: Offset): Offset {
-    val inv = android.graphics.Matrix()
+    val inv = Matrix()
     matrixOf(session, placement(session, size, view)).invert(inv)
     val pts = floatArrayOf(p.x, p.y)
     inv.mapPoints(pts)
@@ -627,7 +662,7 @@ private fun DrawScope.drawLoupe(session: PhotoEditSession, cm: androidx.compose.
       scale(k, k, Offset.Zero)
       transform(cm)
     }) {
-      drawContext.canvas.saveLayer(Rect(0f, 0f, dst.width.toFloat(), dst.height.toFloat()), androidx.compose.ui.graphics.Paint())
+      drawContext.canvas.saveLayer(Rect(0f, 0f, dst.width.toFloat(), dst.height.toFloat()), Paint())
       drawImage(session.photo, dstSize = dst)
       drawImage(session.keepImage, dstSize = dst, blendMode = BlendMode.DstIn)
       drawContext.canvas.restore()
@@ -712,16 +747,18 @@ private class CropDrag(val corner: Int, val startPos: Offset, val start: Geo) {
   }
 }
 
-
 /** Painting the part of the photo that will move (opened from "Bring to life" or Moving parts). */
 @Composable
 private fun AreaPaintPanel(session: PhotoEditSession, onFind: () -> Unit) {
   val kind = session.areaMode ?: return
-  SectionTitle("Paint the part that is ${io.github.rdilipkumar.livewallpapermaker.ui.editor.liveLabel(kind).lowercase()}", help = Help.LIVE_AREAS)
+  SectionTitle("Paint the part that is ${liveLabel(kind).lowercase()}", help = Help.LIVE_AREAS)
   Hint("Cover it with the purple paint, then tap Done. Zoom with two fingers for small parts.")
   Row(verticalAlignment = Alignment.CenterVertically) {
     ChipRow(SELECT_TOOLS, session.tool, ::toolLabel, { session.tool = it }, Modifier.weight(1f))
-    HelpIcon("• Brush: ${Help.PE_SEL_BRUSH}\n• Lasso: ${Help.PE_SEL_LASSO}\n• Magic wand: ${Help.PE_SEL_WAND}\n• Auto: ${Help.PE_SEL_AUTO}", about = "Selection tools")
+    HelpIcon(
+      "• Brush: ${Help.PE_SEL_BRUSH}\n• Lasso: ${Help.PE_SEL_LASSO}\n• Magic wand: ${Help.PE_SEL_WAND}\n• Auto: ${Help.PE_SEL_AUTO}",
+      about = "Selection tools",
+    )
   }
   Row(verticalAlignment = Alignment.CenterVertically) {
     ChipRow(listOf(true, false), session.selAdd, { if (it) "Add" else "Remove" }, { session.selAdd = it }, Modifier.weight(1f))

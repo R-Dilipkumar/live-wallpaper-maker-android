@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import kotlin.math.abs
 
 /**
  * The cut-out model needs Google Play services (not on test emulators), so this feeds the 3D photo
@@ -49,7 +50,7 @@ class DepthPhotoBuildTest {
     val mid = bg.getPixel(200, 300)
     assertTrue("filled colour ${Integer.toHexString(mid)}", (mid and 0xFF) > ((mid shr 16) and 0xFF))
     val edge = bg.getPixel(20, 20)
-    assertTrue(kotlin.math.abs(((edge shr 16) and 0xFF) - 0x5A) < 12)
+    assertTrue(abs(((edge shr 16) and 0xFF) - 0x5A) < 12)
 
     // Layers: background, clock, subject; subject sized so both line up at rest.
     val layers = DepthPhotoMaker.layers(result, withClock = true)

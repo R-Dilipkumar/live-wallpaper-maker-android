@@ -26,16 +26,16 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Scene
 import io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic
 import io.github.rdilipkumar.livewallpapermaker.ui.ChipRow
-import io.github.rdilipkumar.livewallpapermaker.ui.Hint
-import io.github.rdilipkumar.livewallpapermaker.ui.MainViewModel
 import io.github.rdilipkumar.livewallpapermaker.ui.Help
+import io.github.rdilipkumar.livewallpapermaker.ui.Hint
 import io.github.rdilipkumar.livewallpapermaker.ui.SectionTitle
 import io.github.rdilipkumar.livewallpapermaker.ui.SwitchRow
+import io.github.rdilipkumar.livewallpapermaker.ui.screenAspect
 
 /** "Share as video or GIF": renders the current scene and saves it to the gallery. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExportSheet(vm: MainViewModel, project: Project, scene: Scene?, onDismiss: () -> Unit) {
+fun ExportSheet(project: Project, scene: Scene?, onExport: (String, ExportOptions) -> Unit, onDismiss: () -> Unit) {
   val context = LocalContext.current
   val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var gif by remember { mutableStateOf(false) }
@@ -58,12 +58,12 @@ fun ExportSheet(vm: MainViewModel, project: Project, scene: Scene?, onDismiss: (
         Button(
           onClick = {
             val id = scene?.id ?: project.scenes.first().id
-            vm.exportScene(
+            onExport(
               id,
               ExportOptions(
                 seconds = seconds.toFloat(),
                 width = if (gif) 360 else 720,
-                screenAspect = screenAspectOf(context),
+                screenAspect = screenAspect(context).coerceIn(0.4f, 0.75f),
                 gif = gif,
                 tiltSway = sway,
               ),
@@ -75,11 +75,4 @@ fun ExportSheet(vm: MainViewModel, project: Project, scene: Scene?, onDismiss: (
       }
     }
   }
-}
-
-private fun screenAspectOf(context: android.content.Context): Float {
-  val b = context.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
-  val w = minOf(b.width(), b.height()).toFloat()
-  val h = maxOf(b.width(), b.height()).toFloat()
-  return if (h > 0f) (w / h).coerceIn(0.4f, 0.75f) else 9f / 19.5f
 }

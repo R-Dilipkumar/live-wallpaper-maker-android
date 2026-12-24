@@ -17,31 +17,37 @@ class EglCore(recordable: Boolean = false) {
   val context: EGLContext
 
   init {
-    check(display != EGL14.EGL_NO_DISPLAY) { "No EGL display" }
-    val version = IntArray(2)
-    check(EGL14.eglInitialize(display, version, 0, version, 1)) { "eglInitialize failed" }
+    // The display is shared by the whole process: one context must not start while another shuts it down.
+    val made = synchronized(DISPLAY_LOCK) {
+      check(display != EGL14.EGL_NO_DISPLAY) { "No EGL display" }
+      val version = IntArray(2)
+      check(EGL14.eglInitialize(display, version, 0, version, 1)) { "eglInitialize failed" }
 
-    val attribs = mutableListOf(
-      EGL14.EGL_RED_SIZE, 8,
-      EGL14.EGL_GREEN_SIZE, 8,
-      EGL14.EGL_BLUE_SIZE, 8,
-      EGL14.EGL_ALPHA_SIZE, 8,
-      EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-      EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
-    )
-    if (recordable) attribs += listOf(EGL_RECORDABLE_ANDROID, 1)
-    attribs += EGL14.EGL_NONE
-    val configs = arrayOfNulls<EGLConfig>(1)
-    val count = IntArray(1)
-    check(EGL14.eglChooseConfig(display, attribs.toIntArray(), 0, configs, 0, 1, count, 0) && count[0] > 0) {
-      "No suitable EGL config"
+      val attribs = mutableListOf(
+        EGL14.EGL_RED_SIZE, 8,
+        EGL14.EGL_GREEN_SIZE, 8,
+        EGL14.EGL_BLUE_SIZE, 8,
+        EGL14.EGL_ALPHA_SIZE, 8,
+        EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+      )
+      if (recordable) attribs += listOf(EGL_RECORDABLE_ANDROID, 1)
+      attribs += EGL14.EGL_NONE
+      val configs = arrayOfNulls<EGLConfig>(1)
+      val count = IntArray(1)
+      check(EGL14.eglChooseConfig(display, attribs.toIntArray(), 0, configs, 0, 1, count, 0) && count[0] > 0) {
+        "No suitable EGL config"
+      }
+      val chosen = configs[0]!!
+      val created = EGL14.eglCreateContext(
+        display, chosen, EGL14.EGL_NO_CONTEXT,
+        intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0,
+      )
+      check(created != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed: 0x${Integer.toHexString(EGL14.eglGetError())}" }
+      chosen to created
     }
-    config = configs[0]!!
-    context = EGL14.eglCreateContext(
-      display, config, EGL14.EGL_NO_CONTEXT,
-      intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0,
-    )
-    check(context != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed: 0x${Integer.toHexString(EGL14.eglGetError())}" }
+    config = made.first
+    context = made.second
   }
 
   /** [surface] is a Surface or SurfaceTexture. */
@@ -72,26 +78,21 @@ class EglCore(recordable: Boolean = false) {
     EGLExt.eglPresentationTimeANDROID(display, surface, nanos)
   }
 
-  fun querySize(surface: EGLSurface): Pair<Int, Int> {
-    val v = IntArray(1)
-    EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, v, 0)
-    val w = v[0]
-    EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, v, 0)
-    return w to v[0]
-  }
-
   fun releaseSurface(surface: EGLSurface) {
     EGL14.eglDestroySurface(display, surface)
   }
 
   fun release() {
-    makeNothingCurrent()
-    EGL14.eglDestroyContext(display, context)
-    EGL14.eglReleaseThread()
-    EGL14.eglTerminate(display)
+    synchronized(DISPLAY_LOCK) {
+      makeNothingCurrent()
+      EGL14.eglDestroyContext(display, context)
+      EGL14.eglReleaseThread()
+      EGL14.eglTerminate(display)
+    }
   }
 
   private companion object {
+    val DISPLAY_LOCK = Any()
     const val EGL_OPENGL_ES3_BIT = 0x40
     const val EGL_RECORDABLE_ANDROID = 0x3142
   }

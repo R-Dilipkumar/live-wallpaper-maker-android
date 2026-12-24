@@ -4,24 +4,29 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import androidx.annotation.VisibleForTesting
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.Inpaint
-import io.github.rdilipkumar.livewallpapermaker.engine.creator.MaskFile
+import io.github.rdilipkumar.livewallpapermaker.engine.creator.MaskOps
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Asset
 import io.github.rdilipkumar.livewallpapermaker.engine.model.AssetKind
-import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
 import io.github.rdilipkumar.livewallpapermaker.engine.model.EdgeMode
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LayerType
+import io.github.rdilipkumar.livewallpapermaker.engine.model.MaskShape
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Motion
 import io.github.rdilipkumar.livewallpapermaker.engine.model.MotionPreset
 import io.github.rdilipkumar.livewallpapermaker.engine.model.PhotoEdit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TextFont
 import io.github.rdilipkumar.livewallpapermaker.engine.model.TextSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Transform
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.MaskFile
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.saveTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,7 +63,7 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
       val photo = withContext(Dispatchers.IO) { decode(uri) }
       val w = photo.width
       val h = photo.height
-      val result = segmenter.process(InputImage.fromBitmap(photo, 0)).await()
+      val result = CutoutTool.run { segmenter.process(InputImage.fromBitmap(photo, 0)).await() }
       val maskBuffer = result.foregroundConfidenceMask ?: throw NoSubjectFound("No subject was found in this photo")
       val conf = FloatArray(w * h)
       maskBuffer.rewind()
@@ -88,7 +93,7 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
   }
 
   /** For tests: runs the cut-out and fill steps on a given mask (the real mask comes from ML Kit). */
-  @androidx.annotation.VisibleForTesting
+  @VisibleForTesting
   internal fun buildForTest(photo: Bitmap, conf: FloatArray, label: String): DepthPhoto = build(photo, conf, label)
 
   private fun build(photo: Bitmap, conf: FloatArray, label: String): DepthPhoto {
@@ -106,40 +111,24 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
       subjectPx[i] = (alpha shl 24) or (pixels[i] and 0x00FFFFFF)
     }
 
-    // Background: fill where the subject was. Done on a small copy (fast, low memory), then scaled up into the hole.
-    val small = SMALL_SIDE.toFloat() / max(w, h)
-    val sw = max(8, (w * small).roundToInt())
-    val sh = max(8, (h * small).roundToInt())
-    val smallBmp = Bitmap.createScaledBitmap(photo, sw, sh, true)
-    val smallPx = IntArray(sw * sh)
-    smallBmp.getPixels(smallPx, 0, sw, 0, 0, sw, sh)
-    val smallHole = BooleanArray(sw * sh) { i ->
-      val x = (i % sw) * w / sw
-      val y = (i / sw) * h / sh
-      conf[min(h - 1, y) * w + min(w - 1, x)] > 0.15f
-    }
-    Inpaint.fill(smallPx, sw, sh, Inpaint.dilate(smallHole, sw, sh, max(2, sw / 60)))
-    smallBmp.setPixels(smallPx, 0, sw, 0, 0, sw, sh)
-    val filled = Bitmap.createScaledBitmap(smallBmp, w, h, true)
-    val filledPx = IntArray(w * h)
-    filled.getPixels(filledPx, 0, w, 0, 0, w, h)
+    // Background: fill where the subject was, a little wider than its outline.
+    val bgPx = pixels.copyOf()
     val hole = Inpaint.dilate(BooleanArray(w * h) { conf[it] > 0.15f }, w, h, max(3, w / 80))
-    val bgPx = IntArray(w * h) { i -> if (hole[i]) filledPx[i] else pixels[i] }
+    MaskOps.fillHole(bgPx, w, h, ByteArray(w * h) { if (hole[it]) 255.toByte() else 0 })
 
     val storage = repo.storage
-    storage.assetsDir.mkdirs()
     val bgId = Ids.new("a")
     val subjectId = Ids.new("a")
     val originalId = Ids.new("a")
     val bgBmp = Bitmap.createBitmap(bgPx, w, h, Bitmap.Config.ARGB_8888)
-    File(storage.assetsDir, "$bgId.jpg").outputStream().use { bgBmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+    bgBmp.saveTo(File(storage.assetsDir, "$bgId.jpg"), Bitmap.CompressFormat.JPEG, 92)
+    Thumbnails.write(storage, bgId, bgBmp)
     val subjectBmp = Bitmap.createBitmap(subjectPx, w, h, Bitmap.Config.ARGB_8888)
-    File(storage.assetsDir, "$subjectId.png").outputStream().use { subjectBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    thumb(bgId, bgBmp)
-    thumb(subjectId, subjectBmp)
-    File(storage.assetsDir, "$originalId.jpg").outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+    subjectBmp.saveTo(File(storage.assetsDir, "$subjectId.png"), Bitmap.CompressFormat.PNG, 100)
+    Thumbnails.write(storage, subjectId, subjectBmp)
+    photo.saveTo(File(storage.assetsDir, "$originalId.jpg"), Bitmap.CompressFormat.JPEG, 95)
     MaskFile.write(File(storage.assetsDir, "$subjectId.mask"), w, h, ByteArray(w * h) { (subjectPx[it] ushr 24).toByte() })
-    listOf(bgBmp, subjectBmp, smallBmp, filled, photo).forEach { it.recycle() }
+    listOf(bgBmp, subjectBmp, photo).forEach { it.recycle() }
 
     val name = label.substringBeforeLast('.').take(20)
     return DepthPhoto(
@@ -152,16 +141,8 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
     )
   }
 
-  private fun thumb(id: String, bmp: Bitmap) {
-    val s = 240f / max(bmp.width, bmp.height)
-    val t = Bitmap.createScaledBitmap(bmp, max(1, (bmp.width * s).roundToInt()), max(1, (bmp.height * s).roundToInt()), true)
-    File(repo.storage.assetsDir, ProjectRepository.thumbName(id)).outputStream().use { t.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-    t.recycle()
-  }
-
   companion object {
     const val MAX_SIDE = 2048
-    const val SMALL_SIDE = 400
 
     /**
      * Layers for a 3D photo, back to front: background, optional clock (it sits *behind* the subject),
@@ -197,8 +178,8 @@ class DepthPhotoMaker(private val context: Context, private val repo: ProjectRep
         motion = Motion(swipeDepth = 0.03f, tiltDepth = 0.02f),
       )
       val card = Layer(
-        id = Ids.new("l"), name = "Photo card", assetId = photo.id, fit = io.github.rdilipkumar.livewallpapermaker.engine.model.Fit.CONTAIN,
-        mask = io.github.rdilipkumar.livewallpapermaker.engine.model.MaskShape.ROUNDED, maskFeather = 0.04f,
+        id = Ids.new("l"), name = "Photo card", assetId = photo.id, fit = Fit.CONTAIN,
+        mask = MaskShape.ROUNDED, maskFeather = 0.04f,
         transform = Transform(scale = 0.86f, y = 0.04f),
         motion = Motion(swipeDepth = 0.06f, tiltDepth = 0.07f, preset = MotionPreset.FLOAT, presetAmount = 0.35f, presetPeriodSec = 7f),
       )

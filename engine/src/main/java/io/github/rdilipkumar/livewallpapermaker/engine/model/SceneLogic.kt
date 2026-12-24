@@ -1,7 +1,7 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.model
 
-import kotlin.math.floor
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.random.Random
 
 /** What the phone is doing right now; scenes can be limited to some of these situations. */
@@ -64,17 +64,11 @@ object SceneLogic {
     return pool.filter { !it.isIntro }.ifEmpty { pool }
   }
 
-  fun eligibleScenes(project: Project, minuteOfDay: Int, charging: Boolean): List<Scene> =
-    eligibleScenes(project, Conditions(minuteOfDay, charging))
-
   /** Scene to show first, or after the current one stops being allowed. */
   fun pickScene(project: Project, c: Conditions, currentId: String?): Scene? {
     val eligible = eligibleScenes(project, c)
     return eligible.firstOrNull { it.id == currentId } ?: eligible.firstOrNull()
   }
-
-  fun pickScene(project: Project, minuteOfDay: Int, charging: Boolean, currentId: String?): Scene? =
-    pickScene(project, Conditions(minuteOfDay, charging), currentId)
 
   /** Next scene in the rotation (timer, unlock, double-tap). */
   fun nextScene(project: Project, currentId: String?, c: Conditions, random: Random = Random.Default): Scene? {
@@ -89,14 +83,6 @@ object SceneLogic {
     return eligible[(index + 1).mod(eligible.size)]
   }
 
-  fun nextScene(
-    project: Project,
-    currentId: String?,
-    minuteOfDay: Int,
-    charging: Boolean,
-    random: Random = Random.Default,
-  ): Scene? = nextScene(project, currentId, Conditions(minuteOfDay, charging), random)
-
   fun introScene(project: Project): Scene? = project.scenes.firstOrNull { it.isIntro && hasContent(it, project) }
 
   fun introDurationMs(scene: Scene, project: Project): Long {
@@ -109,9 +95,10 @@ object SceneLogic {
     return if (longest > 0) longest else 3000L
   }
 
-  fun layerIsAnimated(layer: Layer, project: Project): Boolean {
+  /** [timeSec] is how long the scene has been showing; the default asks whether it ever moves. */
+  fun layerIsAnimated(layer: Layer, project: Project, timeSec: Float = 0f): Boolean {
     if (!layer.visible) return false
-    if (layer.motion.isTimeBased || layer.effects.isTimeBased || layer.live.isNotEmpty()) return true
+    if (layer.motion.isMovingAt(timeSec) || layer.effects.isTimeBased || layer.live.isNotEmpty()) return true
     return when (layer.type) {
       LayerType.MEDIA -> project.asset(layer.assetId)?.let { a ->
         a.kind == AssetKind.VIDEO || (a.kind == AssetKind.STICKER && (a.sticker?.delays?.size ?: 0) > 1)
@@ -123,7 +110,8 @@ object SceneLogic {
   }
 
   /** A scene needs a steady frame rate when anything in it moves on its own. Otherwise it is drawn only on change. */
-  fun sceneIsAnimated(scene: Scene, project: Project): Boolean = scene.layers.any { layerIsAnimated(it, project) }
+  fun sceneIsAnimated(scene: Scene, project: Project, timeSec: Float = 0f): Boolean =
+    scene.layers.any { layerIsAnimated(it, project, timeSec) }
 
   fun sceneUsesTilt(scene: Scene): Boolean =
     scene.layers.any {
@@ -152,8 +140,6 @@ object SceneLogic {
     val k = ((f - (0.5f - s / 2f)) / s).coerceIn(0f, 1f)
     return i to k * k * (3f - 2f * k)
   }
-
-  fun projectUsesTilt(project: Project): Boolean = project.scenes.any { sceneUsesTilt(it) }
 
   // ---------------- Colour that follows the day ----------------
 
@@ -187,8 +173,4 @@ object SceneLogic {
     val k = strength.coerceIn(0f, 1f)
     return DayTint(lerp(a.r, b.r), lerp(a.g, b.g), lerp(a.b, b.b), lerp(a.amount, b.amount) * k, lerp(a.dim, b.dim) * k)
   }
-
-  /** True when two tints differ enough to be worth a redraw. */
-  fun tintChanged(a: DayTint?, b: DayTint): Boolean =
-    a == null || abs(a.amount - b.amount) > 0.003f || abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) > 0.01f
 }

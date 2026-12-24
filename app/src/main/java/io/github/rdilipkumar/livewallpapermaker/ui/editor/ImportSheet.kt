@@ -1,6 +1,7 @@
 package io.github.rdilipkumar.livewallpapermaker.ui.editor
 
 import android.net.Uri
+import android.util.Log
 import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -36,26 +37,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.rdilipkumar.livewallpapermaker.data.MediaImporter
 import io.github.rdilipkumar.livewallpapermaker.data.PickedMedia
+import io.github.rdilipkumar.livewallpapermaker.data.Thumbnails
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.BakeOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.GifStreamDecoder
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.LoopBaker
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.Remuxer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
 import io.github.rdilipkumar.livewallpapermaker.ui.ChipRow
+import io.github.rdilipkumar.livewallpapermaker.ui.Help
 import io.github.rdilipkumar.livewallpapermaker.ui.Hint
 import io.github.rdilipkumar.livewallpapermaker.ui.LabeledSlider
-import io.github.rdilipkumar.livewallpapermaker.ui.MainViewModel
-import io.github.rdilipkumar.livewallpapermaker.ui.PendingClip
-import io.github.rdilipkumar.livewallpapermaker.ui.Help
 import io.github.rdilipkumar.livewallpapermaker.ui.SectionTitle
 import io.github.rdilipkumar.livewallpapermaker.ui.SwitchRow
 import io.github.rdilipkumar.livewallpapermaker.ui.lwmSliderColors
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import io.github.rdilipkumar.livewallpapermaker.ui.rememberImageFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -83,7 +83,7 @@ private fun secs(ms: Long) = "%.1f s".format(ms / 1000f)
 /** Trim and loop options for a video or GIF, before it is prepared. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
+fun ImportSheet(actions: MediaActions, pending: PendingClip) {
   val context = LocalContext.current
   val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val media = pending.media
@@ -93,6 +93,7 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
   // Source length, file and URI (for re-preparing, the stored source copy).
   var durationMs by remember { mutableLongStateOf(0L) }
   var previewUri by remember { mutableStateOf<Uri?>(null) }
+  var unreadable by remember { mutableStateOf(false) }
   LaunchedEffect(pending) {
     if (media != null) {
       durationMs = when (media) {
@@ -102,12 +103,16 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
       }
       previewUri = if (media is PickedMedia.Video) media.uri else null
     } else if (prep?.sourceFile != null) {
-      val f = File(vm.repo.storage.assetsDir, prep.sourceFile!!)
+      val f = File(actions.storage.assetsDir, prep.sourceFile!!)
       durationMs = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
           if (prep.fromGif) GifStreamDecoder(f.readBytes()).scanDelays().sum().toLong()
           else Remuxer.probe(context, Uri.fromFile(f)).durationMs
-        }.getOrDefault(0L)
+        } catch (e: Exception) {
+          Log.e("LwmImport", "The stored clip ${f.name} can't be read", e)
+          unreadable = true
+          0L
+        }
       }
       previewUri = if (!prep.fromGif) Uri.fromFile(f) else null
     }
@@ -129,7 +134,7 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
   var asSticker by remember { mutableStateOf(gif?.transparent == true) }
   val motion = (media as? PickedMedia.Video)?.stillUri != null
 
-  ModalBottomSheet(onDismissRequest = { vm.pendingClip.value = null }, sheetState = sheet) {
+  ModalBottomSheet(onDismissRequest = { actions.pendingClip.value = null }, sheetState = sheet) {
     Column(
       Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding(),
     ) {
@@ -174,7 +179,7 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
         }
         LaunchedEffect(start) { runCatching { videoView?.seekTo(start.toInt()) } }
       } else if (pending.reprepare != null) {
-        val thumb = rememberImageFile(vm.importer.thumbFile(pending.reprepare.id))
+        val thumb = rememberImageFile(Thumbnails.file(actions.storage, pending.reprepare.id))
         if (thumb != null) Box(Modifier.fillMaxWidth()) {
           Image(thumb, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(160.dp))
         }
@@ -182,9 +187,10 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
         Hint("${media.width}×${media.height} · ${media.frames} frames · ${secs(media.durationMs)}")
       }
 
+      if (unreadable) Hint("The stored original of this clip can't be read. Add the clip again to change it.")
       if (motion) {
         Hint("This photo has a short video inside. It becomes a looping live layer.")
-        OutlinedButton(onClick = { vm.useStill(pending) }, modifier = Modifier.fillMaxWidth()) { Text("Use the still photo instead") }
+        OutlinedButton(onClick = { actions.useStill(pending) }, modifier = Modifier.fillMaxWidth()) { Text("Use the still photo instead") }
       }
       if (gif != null && gif.transparent) {
         SwitchRow(
@@ -212,7 +218,10 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
           colors = lwmSliderColors(),
           modifier = Modifier.semantics { contentDescription = "Trim: start and end of the clip" },
         )
-        Text("${secs(start.toLong())} – ${secs(end.toLong())}  (${secs((end - start).toLong())} of ${secs(durationMs)})", style = MaterialTheme.typography.bodySmall)
+        Text(
+          "${secs(start.toLong())} – ${secs(end.toLong())}  (${secs((end - start).toLong())} of ${secs(durationMs)})",
+          style = MaterialTheme.typography.bodySmall,
+        )
         Hint("Shorter clips use less storage. Up to ${maxLen / 1000} s.")
       }
 
@@ -221,7 +230,9 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
       ChipRow(LoopStyle.entries, loop, ::loopLabel, { loop = it })
       Hint(loopHint(loop))
       if (loop == LoopStyle.CROSSFADE || loop == LoopStyle.ZOOM_DISSOLVE || loop == LoopStyle.FADE_BLACK) {
-        LabeledSlider("Blend length", window.toFloat(), 200f..2000f, { window = it.toInt() }, format = { "%.1f s".format(it / 1000f) }, help = Help.BLEND_LENGTH)
+        LabeledSlider(
+          "Blend length", window.toFloat(), 200f..2000f, { window = it.toInt() }, format = { "%.1f s".format(it / 1000f) }, help = Help.BLEND_LENGTH,
+        )
       }
       if (isGif) {
         SwitchRow("Smooth between frames", smooth, { smooth = it }, "Softer motion for choppy GIFs (adds slight ghosting)", help = Help.SMOOTH_FRAMES)
@@ -231,14 +242,14 @@ fun ImportSheet(vm: MainViewModel, pending: PendingClip) {
       }
 
       Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(onClick = { vm.pendingClip.value = null }, modifier = Modifier.weight(1f)) { Text("Cancel") }
+        OutlinedButton(onClick = { actions.pendingClip.value = null }, modifier = Modifier.weight(1f)) { Text("Cancel") }
         Button(
           onClick = {
             if (asSticker) {
-              vm.startSticker(pending)
+              actions.startSticker(pending)
               return@Button
             }
-            vm.startClip(
+            actions.startClip(
               pending,
               BakeOptions(
                 trimStartMs = start.toLong(),

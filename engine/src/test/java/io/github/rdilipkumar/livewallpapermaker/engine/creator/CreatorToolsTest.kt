@@ -1,9 +1,9 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.creator
 
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Conditions
-import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LayerType
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Scene
 import io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ScreenFilter
@@ -23,15 +23,15 @@ class CreatorToolsTest {
     // MP4 starts with a box: size, "ftyp", brand.
     val mp4 = byteArrayOf(0, 0, 0, 24) + "ftypmp42".toByteArray() + ByteArray(3000) { 1 }
     val combined = jpeg + mp4
-    assertEquals(jpeg.size, MotionPhoto.findVideoOffset(combined))
-    assertEquals(-1, MotionPhoto.findVideoOffset(jpeg))
+    assertEquals(jpeg.size.toLong(), MotionPhoto.findVideoOffset(combined.inputStream()))
+    assertEquals(-1L, MotionPhoto.findVideoOffset(jpeg.inputStream()))
     // A HEIC photo starts with its own ftyp box: that one must be ignored.
     val heic = byteArrayOf(0, 0, 0, 24) + "ftypheic".toByteArray() + ByteArray(4000)
-    assertEquals(-1, MotionPhoto.findVideoOffset(heic))
-    assertEquals(heic.size, MotionPhoto.findVideoOffset(heic + mp4))
+    assertEquals(-1L, MotionPhoto.findVideoOffset(heic.inputStream()))
+    assertEquals(heic.size.toLong(), MotionPhoto.findVideoOffset((heic + mp4).inputStream()))
     // "ftyp" text with a silly size is not a video.
     val fake = jpeg + byteArrayOf(0x7F, 0, 0, 0) + "ftypmp42".toByteArray() + ByteArray(3000)
-    assertEquals(-1, MotionPhoto.findVideoOffset(fake))
+    assertEquals(-1L, MotionPhoto.findVideoOffset(fake.inputStream()))
   }
 
   @Test
@@ -154,6 +154,6 @@ class CreatorToolsTest {
     val a = SceneLogic.dayTint(18 * 60, 1f)
     val b = SceneLogic.dayTint(18 * 60 + 1, 1f)
     assertTrue(abs(a.amount - b.amount) < 0.01f)
-    assertFalse(SceneLogic.tintChanged(a, b))
+    assertTrue(abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) < 0.01f)
   }
 }

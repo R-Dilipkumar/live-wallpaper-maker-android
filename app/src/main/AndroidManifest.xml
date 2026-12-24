@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- ML Kit's usage-statistics uploader asks for these. The cut-out itself runs in Google Play services, which
+         also downloads its model, so this app never needs to go online. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <!-- Only devices that can show live wallpapers can use the app. -->
     <uses-feature
@@ -29,13 +35,17 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:mimeType="application/zip" />
-                <data android:mimeType="application/x-lwm" />
+                <data android:scheme="content" android:mimeType="application/x-lwm" />
+            </intent-filter>
+            <!-- File managers that don't know the type but keep the file name in the address -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\\.lwm" />
             </intent-filter>
         </activity>
 
-        <!-- The wallpaper runs in its own small process so the editor's memory never counts against it. -->
+        <!-- The wallpaper runs in its own process so the editor's memory never counts against it. -->
         <service
             android:name=".wallpaper.LiveWallpaperService"
             android:exported="true"
@@ -49,6 +59,17 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/wallpaper" />
         </service>
+
+        <!-- The uploader itself: without it ML Kit drops its usage statistics instead of storing them. -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:node="remove" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -6,16 +6,24 @@ import android.os.Handler
 import android.os.HandlerThread
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.BakeOptions
+import io.github.rdilipkumar.livewallpapermaker.engine.creator.ExportOptions
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.LoopBaker
+import io.github.rdilipkumar.livewallpapermaker.engine.creator.SceneExporter
+import io.github.rdilipkumar.livewallpapermaker.engine.gl.EglCore
+import io.github.rdilipkumar.livewallpapermaker.engine.model.AnimProperty
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Asset
 import io.github.rdilipkumar.livewallpapermaker.engine.model.AssetKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.BatteryBehavior
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Effects
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Fit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.GradientSpec
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Keyframe
+import io.github.rdilipkumar.livewallpapermaker.engine.model.KeyframeTrack
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Layer
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LayerType
+import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Motion
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ParticleSpec
 import io.github.rdilipkumar.livewallpapermaker.engine.model.PlaybackSettings
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
@@ -31,6 +39,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
@@ -65,9 +74,11 @@ class RendererDeviceTest {
 
   @After
   fun tearDown() {
+    renderer.clearSurface()
     renderer.release()
-    reader.close()
     readerThread.quitSafely()
+    readerThread.join() // it may still be reading the last picture
+    reader.close()
   }
 
   private fun start(project: Project) {
@@ -234,5 +245,94 @@ class RendererDeviceTest {
     val px = lastPixels!!
     assertTrue("corner ${Integer.toHexString(px[1])}", blue(px[1]) in 100..160 && red(px[1]) < 20)
     assertTrue("centre ${Integer.toHexString(px[0])}", px[0] != px[1])
+  }
+
+  private fun videoProject(id: String, bytes: File, vararg layers: Layer): Project {
+    val dir = storage.assetsDir.apply { mkdirs() }
+    val res = LoopBaker.bake(bytes, false, BakeOptions(loop = LoopStyle.NONE), File(dir, "$id.mp4"), root)
+    return Project(id, assets = listOf(Asset("v", AssetKind.VIDEO, "$id.mp4", res.width, res.height, res.durationMs)), scenes = listOf(Scene("s", layers = layers.toList())))
+  }
+
+  /** The thread sleeps through the refreshes it won't draw on. */
+  @Test
+  fun wakesOnlyForFramesItDraws() {
+    val layer = Layer("p", type = LayerType.PARTICLES, particles = ParticleSpec(count = 50))
+    start(Project("p", scenes = listOf(Scene("s", layers = listOf(layer))), settings = PlaybackSettings(fpsCap = 15)))
+    assertTrue(waitFrames(3))
+    val woken = renderer.framesWoken
+    val drawn = renderer.framesDrawn
+    Thread.sleep(3000)
+    val w3 = renderer.framesWoken - woken
+    val d3 = renderer.framesDrawn - drawn
+    assertTrue("woke $w3 times to draw $d3 frames in 3 s at 15 fps", d3 in 30..48 && w3 <= d3 + 5)
+  }
+
+  @Test
+  fun playOnceAnimationStopsDrawing() {
+    val track = KeyframeTrack(AnimProperty.OPACITY, listOf(Keyframe(0f, 0f), Keyframe(1f, 1f)), LoopMode.ONCE)
+    start(Project("once", scenes = listOf(Scene("s", layers = listOf(solid(0xFFFF0000).copy(motion = Motion(keyframes = listOf(track))))))))
+    assertTrue(waitFrames(5))
+    Thread.sleep(1800)
+    assertTrue("ends on its last key: ${Integer.toHexString(lastPixels!![0])}", red(lastPixels!![0]) > 240)
+    val before = frames.get()
+    Thread.sleep(1000)
+    assertTrue("still drew ${frames.get() - before} frames", frames.get() - before <= 1)
+  }
+
+  /** A clip that can't be decoded at first plays as soon as it can, without restarting the wallpaper. */
+  @Test
+  fun videoComesBackAfterTheDecoderFailed() {
+    val project = videoProject("back", TestFiles.asset("portrait_rot90.mp4", root), Layer("l", assetId = "v"))
+    val file = File(storage.assetsDir, "back.mp4")
+    val good = file.readBytes()
+    file.writeBytes(ByteArray(2000))
+    start(project)
+    Thread.sleep(1200)
+    val a = lastPixels!!.clone()
+    assertTrue("nothing to show yet", red(a[0]) + green(a[0]) + blue(a[0]) < 30)
+    file.writeBytes(good)
+    val end = System.currentTimeMillis() + 10_000
+    while (System.currentTimeMillis() < end && lastPixels!!.all { red(it) + green(it) + blue(it) < 30 }) Thread.sleep(50)
+    assertTrue("the video never came back", lastPixels!!.any { red(it) + green(it) + blue(it) >= 30 })
+  }
+
+  @Test
+  fun hidingAndShowingKeepsVideoPlaying() {
+    start(videoProject("hide", TestFiles.asset("fps60_7s.mp4", root), Layer("l", assetId = "v"), Layer("fast", assetId = "v", playbackSpeed = 2f)))
+    assertTrue("no video", waitFrames(10, 8000))
+    repeat(3) {
+      renderer.setVisible(false)
+      Thread.sleep(150)
+      renderer.setVisible(true)
+    }
+    renderer.clearSurface()
+    renderer.setSurface(reader.surface, w, h)
+    val before = frames.get()
+    Thread.sleep(1500)
+    assertTrue("drew ${frames.get() - before} frames after coming back", frames.get() - before > 20)
+  }
+
+  @Test
+  fun exportWithBrokenMediaFailsInsteadOfSavingAHole() {
+    val project = videoProject("ex", TestFiles.asset("portrait_rot90.mp4", root), Layer("l", name = "Beach", assetId = "v"))
+    File(storage.assetsDir, "ex.mp4").writeBytes(ByteArray(2000))
+    for (gif in listOf(false, true)) {
+      val out = File(root, "broken-$gif")
+      val e = runCatching { SceneExporter.export(TestFiles.target, storage, project, "s", ExportOptions(seconds = 1f, width = 360, gif = gif), out) }.exceptionOrNull()
+      assertTrue("$e", e is IOException && "Beach" in e.message!!)
+      assertTrue("left a file behind", !out.exists())
+    }
+  }
+
+  /** Closing one preview while another starts, over and over, as leaving and opening the editor does. */
+  @Test
+  fun startingWhileAnotherShutsDownWorks() {
+    repeat(25) { i ->
+      WallpaperRenderer(TestFiles.target, storage).release()
+      val egl = EglCore(recordable = i % 2 == 0)
+      egl.release()
+    }
+    start(Project("p", scenes = listOf(Scene("s", layers = listOf(solid(0xFFFF0000))))))
+    assertTrue("nothing drawn", waitFrames(1))
   }
 }

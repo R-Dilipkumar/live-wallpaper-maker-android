@@ -14,15 +14,14 @@ import kotlin.math.sqrt
 /**
  * Phone tilt relative to how it is usually held. Unless [follow] is off, the "rest" pose slowly follows the
  * phone, so the wallpaper re-centres a few seconds after the user changes how they hold it.
- * Uses the game rotation vector (gyro + accelerometer, no compass) at ~100 Hz, and runs only while registered.
+ * Uses the game rotation vector (gyro + accelerometer, no compass) at ~100 Hz, drops to ~15 Hz once the phone has
+ * lain still for a few seconds, and runs only while registered.
  */
 internal class TiltSensor(context: Context, private val handler: Handler, private val onChange: () -> Unit) :
   SensorEventListener {
   private val manager = context.getSystemService(SensorManager::class.java)
   private val sensor: Sensor? = manager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
     ?: manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-
-  val available: Boolean get() = sensor != null
 
   /** -1..1 (full movement at [MAX_ANGLE]). */
   var x = 0f; private set
@@ -35,10 +34,13 @@ internal class TiltSensor(context: Context, private val handler: Handler, privat
   /** Slowly re-centre on how the phone is held. Off for "tilt to switch scenes", so a held angle stays put. */
   var follow = true
 
-  /** Read the sensor less often to save battery (takes effect on the next start). */
+  /** Read the sensor less often to save battery. */
   var lowRate = false
 
   private var running = false
+  private var sampleUs = 0
+  private var lastMovedAt = 0L
+  private var lastSampleAt = 0L
   private var hasRef = false
   private val ref = FloatArray(4)
   private val cur = FloatArray(4)
@@ -52,23 +54,32 @@ internal class TiltSensor(context: Context, private val handler: Handler, privat
     if (running || sensor == null) return
     running = true
     hasRef = false
+    lastMovedAt = 0L
+    lastSampleAt = 0L
     fx.reset(); fy.reset()
-    manager?.registerListener(this, sensor, if (lowRate) SAMPLE_US_LOW else SAMPLE_US, handler)
+    sampleAt(movingRate)
+  }
+
+  private val movingRate: Int get() = if (lowRate) SAMPLE_US_LOW else SAMPLE_US
+
+  private fun sampleAt(us: Int) {
+    if (sampleUs == us) return
+    if (sampleUs != 0) manager?.unregisterListener(this)
+    sampleUs = us
+    manager?.registerListener(this, sensor, us, handler)
   }
 
   fun stop() {
     if (!running) return
     running = false
+    sampleUs = 0
     manager?.unregisterListener(this)
   }
 
-  /** Lets the editor fake a tilt without the sensor. */
-  fun setManual(tx: Float, ty: Float) {
-    x = tx.coerceIn(-1f, 1f)
-    y = ty.coerceIn(-1f, 1f)
-  }
-
   override fun onSensorChanged(event: SensorEvent) {
+    if (!running) return // delivered just after stopping
+    val sinceLast = if (lastSampleAt == 0L) 0f else ((event.timestamp - lastSampleAt) / 1e9f).coerceIn(0f, 0.2f)
+    lastSampleAt = event.timestamp
     val v = event.values
     cur[0] = v[0]
     cur[1] = v[1]
@@ -81,7 +92,8 @@ internal class TiltSensor(context: Context, private val handler: Handler, privat
       // Follow the current pose slowly (normalised lerp of quaternions, same hemisphere).
       val dot = ref[0] * cur[0] + ref[1] * cur[1] + ref[2] * cur[2] + ref[3] * cur[3]
       val sign = if (dot < 0f) -1f else 1f
-      for (i in 0 until 4) ref[i] += (cur[i] * sign - ref[i]) * FOLLOW
+      val k = 1f - exp(-sinceLast / FOLLOW_SEC)
+      for (i in 0 until 4) ref[i] += (cur[i] * sign - ref[i]) * k
       val n = sqrt(ref[0] * ref[0] + ref[1] * ref[1] + ref[2] * ref[2] + ref[3] * ref[3])
       if (n > 0f) for (i in 0 until 4) ref[i] /= n
     }
@@ -99,6 +111,8 @@ internal class TiltSensor(context: Context, private val handler: Handler, privat
     y = ny
     degX = ax * RAD
     degY = ay * RAD
+    if (moved || lastMovedAt == 0L) lastMovedAt = event.timestamp
+    sampleAt(if (event.timestamp - lastMovedAt > STILL_AFTER_NS) SAMPLE_US_STILL else movingRate)
     if (moved) onChange()
   }
 
@@ -131,9 +145,11 @@ internal class TiltSensor(context: Context, private val handler: Handler, privat
 
   private companion object {
     const val MAX_ANGLE = 0.42f // ~24 degrees of tilt = full movement
-    const val FOLLOW = 0.002f // per sample at ~100 Hz: re-centres over ~5 s
+    const val FOLLOW_SEC = 5f // re-centres over about this long
     const val SAMPLE_US = 10_000
     const val SAMPLE_US_LOW = 25_000
+    const val SAMPLE_US_STILL = 66_000
+    const val STILL_AFTER_NS = 3_000_000_000L
     const val RAD = (180.0 / PI).toFloat()
   }
 }

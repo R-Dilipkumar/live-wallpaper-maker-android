@@ -14,13 +14,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.rdilipkumar.livewallpapermaker.data.CutoutTool
 import io.github.rdilipkumar.livewallpapermaker.data.Ids
-import io.github.rdilipkumar.livewallpapermaker.engine.creator.MaskFile
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.MaskOps
 import io.github.rdilipkumar.livewallpapermaker.engine.creator.Resample
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Asset
 import io.github.rdilipkumar.livewallpapermaker.engine.model.AssetKind
+import io.github.rdilipkumar.livewallpapermaker.engine.model.LiveKind
 import io.github.rdilipkumar.livewallpapermaker.engine.model.PhotoEdit
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.MaskFile
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.MaskRect
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.Masks
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.saveTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -118,7 +122,7 @@ class PhotoEditSession private constructor(
     version++
   }
 
-  private fun refreshMask(m: ByteArray, bmp: Bitmap, buf: ByteArray, rect: MaskOps.Rect?) {
+  private fun refreshMask(m: ByteArray, bmp: Bitmap, buf: ByteArray, rect: MaskRect?) {
     val stride = bmp.rowBytes
     val x0 = if (rect == null) 0 else max(0, (rect.l * ps).toInt() - 1)
     val x1 = if (rect == null) pw else min(pw, (rect.r * ps).toInt() + 2)
@@ -135,8 +139,8 @@ class PhotoEditSession private constructor(
     version++
   }
 
-  fun refreshKeep(rect: MaskOps.Rect? = null) = refreshMask(keep, keepBmp, keepBuf, rect)
-  fun refreshSel(rect: MaskOps.Rect? = null) {
+  fun refreshKeep(rect: MaskRect? = null) = refreshMask(keep, keepBmp, keepBuf, rect)
+  fun refreshSel(rect: MaskRect? = null) {
     refreshMask(sel, selBmp, selBuf, rect)
     if (rect == null) selectionEmpty = MaskOps.isEmpty(sel)
   }
@@ -217,7 +221,7 @@ class PhotoEditSession private constructor(
   }
 
   private fun paint(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) {
-    val r = MaskOps.Rect()
+    val r = MaskRect()
     val hard = 1f - softness
     when (strokeTool) {
       PeTool.ERASE -> { MaskOps.line(keep, w, h, x0, y0, x1, y1, radius, hard, add = false, changed = r); mainChanged = true; refreshKeep(r) }
@@ -231,7 +235,7 @@ class PhotoEditSession private constructor(
   fun lasso(pts: FloatArray) {
     if (pts.size < 6) return
     checkpoint(sel = true)
-    val r = MaskOps.Rect()
+    val r = MaskRect()
     MaskOps.polygon(sel, w, h, pts, add = selAdd, changed = r)
     refreshSel()
   }
@@ -370,12 +374,12 @@ class PhotoEditSession private constructor(
   }
 
   /** Set when the editor is only used to paint a moving part (no other changes are saved). */
-  var areaMode by mutableStateOf<io.github.rdilipkumar.livewallpapermaker.engine.model.LiveKind?>(null)
+  var areaMode by mutableStateOf<LiveKind?>(null)
     private set
   var areaReplace: Int? = null
     private set
 
-  fun startPainting(kind: io.github.rdilipkumar.livewallpapermaker.engine.model.LiveKind, replace: Int?) {
+  fun startPainting(kind: LiveKind, replace: Int?) {
     areaMode = kind
     areaReplace = replace
     tab = PeTab.SELECT
@@ -509,13 +513,16 @@ class PhotoEditSession private constructor(
       val maskName = if (MaskOps.isFull(keep)) null else "$id.mask"
       maskName?.let { MaskFile.write(File(assetsDir, it), w, h, keep) }
       val pxName = if (pixelsEdited) "$id-px.jpg".also { writeJpeg(File(assetsDir, it), pixels, w, h) } else null
-      writeResult(assetsDir, id, pixels, if (maskName == null) null else keep, g, original.label, PhotoEdit(source.id, pxName, maskName, g.rotation, g.flipH, g.l, g.t, g.r, g.b))
+      writeResult(
+        assetsDir, id, pixels, if (maskName == null) null else keep, g, original.label,
+        PhotoEdit(source.id, pxName, maskName, g.rotation, g.flipH, g.l, g.t, g.r, g.b),
+      )
     } else null
     var sourcePixels: IntArray? = null
     val built = parts.reversed().map { part ->
       val id = Ids.new("a")
       val (mw, mh, mask) = MaskFile.read(part.maskFile)
-      val partMask = if (mw == w && mh == h) mask else Resample.mask(mask, mw, mh, w, h)
+      val partMask = if (mw == w && mh == h) mask else Masks.resize(mask, mw, mh, w, h)
       val px = if (part.pixelsFile != null) decodePixels(part.pixelsFile, w, h) else sourcePixels ?: decodePixels(sourceFile, w, h).also { sourcePixels = it }
       val maskName = "$id.mask"
       part.maskFile.copyTo(File(assetsDir, maskName), overwrite = true)
@@ -530,13 +537,13 @@ class PhotoEditSession private constructor(
     val alpha = mask != null && out.any { (it ushr 24) < 255 }
     val bmp = Bitmap.createBitmap(out, ow, oh, Bitmap.Config.ARGB_8888)
     val name = if (alpha) "$id.png" else "$id.jpg"
-    File(dir, name).outputStream().use { bmp.compress(if (alpha) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (alpha) 100 else 93, it) }
+    bmp.saveTo(File(dir, name), if (alpha) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (alpha) 100 else 93)
     return Built(Asset(id, AssetKind.IMAGE, name, ow, oh, hasAlpha = alpha, label = label, edit = edit), bmp)
   }
 
   /** A small picture of just the part (its own box), on the app's dark grey. */
   private fun thumbOf(px: IntArray, mask: ByteArray): ImageBitmap {
-    val b = MaskOps.bounds(mask, w, h, 20) ?: MaskOps.Rect(0, 0, w, h)
+    val b = Masks.bounds(mask, w, h, 20) ?: MaskRect(0, 0, w, h)
     val bw = b.r - b.l
     val bh = b.b - b.t
     val s = min(1f, 160f / max(bw, bh))
@@ -579,13 +586,18 @@ class PhotoEditSession private constructor(
   companion object {
     const val PREVIEW_SIDE = 1400
     const val MAX_SIDE = 2560
-    const val UNDO_BYTES = 140L * 1024 * 1024
+
+    /** Undo steps hold whole pictures: at most 140 MB, and never more than a quarter of what this phone gives the app. */
+    val UNDO_BYTES = min(140L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)
 
     private fun writeJpeg(f: File, px: IntArray, w: Int, h: Int) {
       val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
       bmp.setPixels(px, 0, w, 0, 0, w, h)
-      f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 96, it) }
-      bmp.recycle()
+      try {
+        bmp.saveTo(f, Bitmap.CompressFormat.JPEG, 96)
+      } finally {
+        bmp.recycle()
+      }
     }
 
     /** Decodes a picture file to opaque ARGB at exactly w x h. */
@@ -618,7 +630,7 @@ class PhotoEditSession private constructor(
         val pixels = decodePixels(pxFile ?: srcFile, w, h)
         val keep = edit.maskFile?.let { File(assetsDir, it) }?.takeIf { it.exists() }?.let { f ->
           val (mw, mh, m) = MaskFile.read(f)
-          if (mw == w && mh == h) m else Resample.mask(m, mw, mh, w, h)
+          if (mw == w && mh == h) m else Masks.resize(m, mw, mh, w, h)
         } ?: ByteArray(w * h) { 255.toByte() }
         PhotoEditSession(
           layerId, src, asset, w, h, pixels, keep, pxFile != null,

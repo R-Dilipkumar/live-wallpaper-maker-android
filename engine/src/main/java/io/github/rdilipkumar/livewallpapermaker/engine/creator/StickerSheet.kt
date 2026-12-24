@@ -4,7 +4,6 @@ import io.github.rdilipkumar.livewallpapermaker.engine.model.StickerInfo
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**

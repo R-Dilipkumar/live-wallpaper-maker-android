@@ -119,4 +119,80 @@ class ProjectRepositoryTest {
       assertEquals(built, ProjectJson.decode(ProjectJson.encode(built)))
     }
   }
+
+  private fun ageEverything(r: ProjectRepository) = r.storage.assetsDir.listFiles()!!.forEach { it.setLastModified(0) }
+
+  @Test
+  fun anUnreadableProjectIsShownAndKeepsItsMedia() {
+    val r = repo("g")
+    val p = sample(r)
+    r.storage.projectFile(p.id).writeText("{ \"id\": \"p1\", \"assets\": [")
+    ageEverything(r)
+    r.gcAssets()
+    assertTrue(File(r.storage.assetsDir, "a1.mp4").exists())
+    assertTrue("nothing is cleaned while one project is a mystery", File(r.storage.assetsDir, "unused.jpg").exists())
+    assertEquals("Its file is damaged", r.list().single().problem)
+    assertTrue(runCatching { r.load(p.id) }.exceptionOrNull() is IOException)
+    // Deleting it is the user's choice, and then its media goes.
+    r.delete(p.id)
+    assertTrue(r.list().isEmpty())
+    assertFalse(File(r.storage.assetsDir, "a1.mp4").exists())
+  }
+
+  @Test
+  fun anUnreadableLiveWallpaperStopsCleanupToo() {
+    val r = repo("h")
+    val p = sample(r)
+    r.apply(p)
+    r.storage.activeFile.writeText("")
+    ageEverything(r)
+    r.delete(p.id)
+    assertTrue(File(r.storage.assetsDir, "a1.mp4").exists())
+  }
+
+  @Test
+  fun aProjectFromANewerAppIsNamedAsSuch() {
+    val r = repo("i")
+    r.save(Project("new", formatVersion = Project.CURRENT_FORMAT + 1))
+    assertEquals("Made with a newer version of the app", r.list().single().problem)
+  }
+
+  @Test
+  fun sharingAnIncompleteWallpaperFailsAndNamesTheLayer() {
+    val r = repo("j")
+    val p = sample(r)
+    File(r.storage.assetsDir, "a1.mp4").delete()
+    val out = ByteArrayOutputStream()
+    val e = runCatching { r.export(p.id, out) }.exceptionOrNull()
+    assertTrue("$e", e is IOException && "\"Layer\"" in e.message!!)
+    assertEquals("no half file", 0, out.size())
+  }
+
+  @Test
+  fun anOversizedProjectFileIsRefused() {
+    val bytes = ByteArrayOutputStream().also { bo ->
+      ZipOutputStream(bo).use { z ->
+        z.putNextEntry(ZipEntry("project.json"))
+        val chunk = ByteArray(1_000_000) { ' '.code.toByte() }
+        repeat(21) { z.write(chunk) }
+        z.closeEntry()
+      }
+    }.toByteArray()
+    val r = repo("k")
+    val e = runCatching { r.import(ByteArrayInputStream(bytes)) }.exceptionOrNull()
+    assertEquals("This file is too large to import", e?.message)
+    assertTrue("nothing left behind", r.storage.root.listFiles()!!.isEmpty())
+  }
+
+  /** The wallpaper reads the new poster's colours as soon as the active file changes. */
+  @Test
+  fun thePosterIsInPlaceBeforeTheWallpaperIsTold() {
+    val r = repo("l")
+    val p = sample(r)
+    r.storage.posterFile(p.id).writeText("new")
+    r.storage.activePoster.writeText("old")
+    r.apply(p)
+    assertEquals("new", r.storage.activePoster.readText())
+    assertTrue(r.storage.activePoster.lastModified() <= r.storage.activeFile.lastModified())
+  }
 }

@@ -1,11 +1,7 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.creator
 
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.io.File
-import java.io.IOException
-import java.util.zip.DeflaterOutputStream
-import java.util.zip.InflaterInputStream
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.MaskRect
+import java.util.Arrays
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -23,14 +19,6 @@ object MaskOps {
 
   fun v(m: ByteArray, i: Int): Int = m[i].toInt() and 0xFF
 
-  /** A changed area, inclusive-exclusive: [l, r) x [t, b). Empty when r <= l. */
-  class Rect(var l: Int = Int.MAX_VALUE, var t: Int = Int.MAX_VALUE, var r: Int = Int.MIN_VALUE, var b: Int = Int.MIN_VALUE) {
-    val isEmpty: Boolean get() = r <= l || b <= t
-    fun add(l2: Int, t2: Int, r2: Int, b2: Int) {
-      l = min(l, l2); t = min(t, t2); r = max(r, r2); b = max(b, b2)
-    }
-  }
-
   // ---------------- Painting ----------------
 
   /**
@@ -38,7 +26,7 @@ object MaskOps {
    * [add] raises values towards 255 (paint in), otherwise lowers them towards 0 (paint out).
    * Values only ever move one way during a dab, so going over the same spot doesn't build up.
    */
-  fun dab(m: ByteArray, w: Int, h: Int, cx: Float, cy: Float, radius: Float, hardness: Float, add: Boolean, changed: Rect? = null) {
+  fun dab(m: ByteArray, w: Int, h: Int, cx: Float, cy: Float, radius: Float, hardness: Float, add: Boolean, changed: MaskRect? = null) {
     val r = max(0.5f, radius)
     val x0 = max(0, floor(cx - r).toInt())
     val x1 = min(w - 1, ceil(cx + r).toInt())
@@ -65,7 +53,7 @@ object MaskOps {
   }
 
   /** Dabs along a line, close enough together to look like one smooth stroke. */
-  fun line(m: ByteArray, w: Int, h: Int, x0: Float, y0: Float, x1: Float, y1: Float, radius: Float, hardness: Float, add: Boolean, changed: Rect? = null) {
+  fun line(m: ByteArray, w: Int, h: Int, x0: Float, y0: Float, x1: Float, y1: Float, radius: Float, hardness: Float, add: Boolean, changed: MaskRect? = null) {
     val len = sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
     val step = max(0.5f, radius * 0.25f)
     val n = max(1, ceil(len / step).toInt())
@@ -79,7 +67,7 @@ object MaskOps {
    * Fills the inside of a drawn outline ([pts] = x0, y0, x1, y1, ...; closed automatically).
    * Edges are smoothed with 4 samples per pixel row. [add] true selects the inside, false removes it.
    */
-  fun polygon(m: ByteArray, w: Int, h: Int, pts: FloatArray, add: Boolean, changed: Rect? = null) {
+  fun polygon(m: ByteArray, w: Int, h: Int, pts: FloatArray, add: Boolean, changed: MaskRect? = null) {
     val n = pts.size / 2
     if (n < 3) return
     var minY = Float.MAX_VALUE
@@ -105,7 +93,7 @@ object MaskOps {
           }
         }
         if (cnt < 2) continue
-        java.util.Arrays.sort(xs, 0, cnt)
+        Arrays.sort(xs, 0, cnt)
         var k = 0
         while (k + 1 < cnt) {
           val a = xs[k].coerceIn(0f, w.toFloat())
@@ -208,16 +196,6 @@ object MaskOps {
   fun isEmpty(m: ByteArray, threshold: Int = 8): Boolean = m.none { (it.toInt() and 0xFF) > threshold }
 
   fun isFull(m: ByteArray): Boolean = m.all { it == 255.toByte() }
-
-  /** Bounding box of values above [threshold], or null. */
-  fun bounds(m: ByteArray, w: Int, h: Int, threshold: Int = 8): Rect? {
-    val r = Rect()
-    for (y in 0 until h) {
-      val row = y * w
-      for (x in 0 until w) if (v(m, row + x) > threshold) { r.add(x, y, x + 1, y + 1) }
-    }
-    return if (r.isEmpty) null else r
-  }
 
   // ---------------- Edges ----------------
 
@@ -444,7 +422,7 @@ object MaskOps {
    */
   fun cleanEdgeColours(pixels: IntArray, mask: ByteArray, w: Int, h: Int, reach: Int = 24) {
     // Work only on the box around the soft edge (plus [reach]) to keep memory small on big photos.
-    val box = Rect()
+    val box = MaskRect()
     for (y in 0 until h) for (x in 0 until w) {
       val a = v(mask, y * w + x)
       if (a in 1..244) box.add(x, y, x + 1, y + 1)
@@ -631,48 +609,4 @@ object Resample {
     }
     return out
   }
-
-  /** Nearest-neighbour mask resize (for previews and moving masks between sizes). */
-  fun mask(src: ByteArray, w: Int, h: Int, nw: Int, nh: Int): ByteArray {
-    if (nw == w && nh == h) return src.copyOf()
-    val out = ByteArray(nw * nh)
-    for (y in 0 until nh) {
-      val sy = min(h - 1, ((y + 0.5f) * h / nh).toInt())
-      for (x in 0 until nw) out[y * nw + x] = src[sy * w + min(w - 1, ((x + 0.5f) * w / nw).toInt())]
-    }
-    return out
-  }
-}
-
-/** Masks on disk: a small header and the bytes, deflate-compressed. */
-object MaskFile {
-  private const val MAGIC = 0x4C574D4B // "LWMK"
-
-  fun write(file: File, w: Int, h: Int, mask: ByteArray) {
-    require(mask.size == w * h)
-    file.parentFile?.mkdirs()
-    val tmp = File(file.path + ".tmp")
-    DataOutputStream(DeflaterOutputStream(tmp.outputStream().buffered())).use { out ->
-      out.writeInt(MAGIC)
-      out.writeInt(w)
-      out.writeInt(h)
-      out.write(mask)
-    }
-    if (!tmp.renameTo(file)) {
-      file.delete()
-      if (!tmp.renameTo(file)) throw IOException("Could not save ${file.name}")
-    }
-  }
-
-  /** Returns (w, h, mask). */
-  fun read(file: File): Triple<Int, Int, ByteArray> =
-    DataInputStream(InflaterInputStream(file.inputStream().buffered())).use { input ->
-      if (input.readInt() != MAGIC) throw IOException("Not a mask file")
-      val w = input.readInt()
-      val h = input.readInt()
-      if (w !in 1..16384 || h !in 1..16384) throw IOException("Bad mask size")
-      val m = ByteArray(w * h)
-      input.readFully(m)
-      Triple(w, h, m)
-    }
 }

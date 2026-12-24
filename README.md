@@ -7,7 +7,7 @@
 <p align="center">
   <b>Make your own live wallpaper on Android.</b> Stack videos, GIFs, photos, gradients, particles and text,
   make them move when you tilt or swipe, and switch between scenes with 3D transitions.<br>
-  Light on battery: the wallpaper only draws while you can see it.
+  The wallpaper only draws while you can see it.
 </p>
 
 <p align="center">
@@ -58,7 +58,8 @@
 - **Seamless video loops.** Videos and GIFs are trimmed and turned into a loop when you add them: crossfade, zoom dissolve, fade to black or ping-pong, so the jump back to the start is invisible.
 - **13 templates** to start from. Six of them (Snowy night, Lock & home, Aurora, Rainy evening, Fireflies, Blank) need no media at all.
 - **Share your creations** as a video or GIF to post anywhere, or as a `.lwm` file that anyone with the app can open and edit.
-- Undo/redo, autosave, Material You colours that follow your wallpaper, and no permissions. The APK is about 4 MB.
+- Undo/redo, autosave, and Material You colours that follow your wallpaper. The APK is about 4 MB.
+- **Private:** no account, no ads, no tracking, and your media stays on the phone. See [Privacy](#privacy).
 
 <p align="center">
   <img src="docs/screenshots/editor-effects.png" width="230" alt="Effects panel with one-tap looks">
@@ -93,25 +94,33 @@
 ## How it works
 
 - When you add a video or GIF, the app trims it, resizes it to fit your screen and bakes the loop transition into a short MP4, using the GPU and the phone's video encoder. The heavy work happens once, here.
-- The wallpaper then plays those MP4s with the phone's hardware video decoder and draws every layer with OpenGL ES in a single pass, with effects included. It runs in its own small process.
+- The wallpaper then plays those MP4s with the phone's hardware video decoder and draws the layers with OpenGL ES. Most effects are part of drawing a layer; blur, water ripples and transitions are drawn to an extra buffer first. It runs in its own process, apart from the editor.
 - **3D photos:** ML Kit finds the subject's outline on the phone; the gap behind it is filled from the surrounding colours, and the subject is placed on its own layer that moves more when you tilt.
 - **Exports** draw the scene with the same code as the wallpaper, frame by frame, straight into the phone's video encoder (or a GIF with a shared colour palette and steady dithering, so it doesn't shimmer).
-- It draws only while visible. A still scene draws one frame and then stops. When it's hidden or the screen is off, it uses no CPU, and after 30 seconds hidden it frees its video decoders. Battery Saver slows it down or pauses it (your choice), and it slows down if the phone gets hot.
+- It draws only while visible, and sleeps between frames. A still scene draws one frame and then only again when something changes. When it's hidden or the screen is off it stops drawing, and after 30 seconds hidden it frees its video decoders. Battery Saver slows it down or pauses it (your choice), and it slows down if the phone gets hot.
 
 ## Good to know
 
 - **Swipe parallax, double-tap and tap effects** depend on your launcher. Some launchers don't report home-screen swipes or taps.
 - **Lock screen:** Android asks where to use the wallpaper. Whether a live wallpaper can show on the lock screen depends on your phone; lock-screen-only scenes need that. Xiaomi phones (HyperOS) usually keep their own lock-screen wallpaper, so there it may show on the home screen only.
-- **Battery:** the wallpaper runs in its own small process that never loads the editor. It only draws while you can see it, and a still scene costs nothing after its first frame. In Battery saver, animations rest when the phone has been still for 20 seconds.
+- **Battery:** the app is built to do little (see [How it works](#how-it-works)), but nobody has measured how much battery it uses yet. Moving scenes, videos and 60 fps use more than still ones. A still scene that reacts to tilt keeps the motion sensor on while you can see it. In Battery saver the wallpaper runs at 24 frames a second (up to 40 while you tilt or swipe), and animations rest when the phone has been still for 20 seconds.
 - **Moving parts** are painted on the picture as it is now; if you crop or turn the photo afterwards, paint them again.
 - **Photo editor:** photos are edited at up to 2560 px. Each new layer is a full-size see-through picture, so many parts in one scene use more memory. The Auto picker needs Google Play services, like the 3D photo.
-- **3D photo cut-out** uses Google's on-phone ML Kit through Google Play services. The first time, it downloads a small model. Without Play services you get the floating 3D card instead.
+- **3D photo cut-out** uses Google's on-phone ML Kit (a beta version) through Google Play services. The first time, Play services downloads a small model. Without Play services you get the floating 3D card instead.
+- **If something can't be read** (a damaged project, a missing video), the app says so and keeps your files. A damaged wallpaper stays in the list until you delete it.
 - Keep to **2 videos per scene**. More can be too much for some phones' video decoders.
 - Clips can be up to **60 seconds** (ping-pong up to 15 seconds). Videos play **without sound**.
 - **Transparent GIFs** become animated stickers (up to 120 frames; longer ones keep every few frames at the same speed). Turn that off to use them as full-screen clips.
 - **Exports** are saved to Movies (video) or Pictures (GIF) in a "Live Wallpaper Maker" folder.
 - **HDR videos** are converted to normal colours. If a phone can't decode a video format at all, the app says so instead of failing silently.
 - Scenes whose media slots are still empty are skipped by the wallpaper.
+
+## Privacy
+
+- Your photos, videos and wallpapers stay in the app's private folder on the phone. There is no account, no ads and no tracking in the app.
+- **Versions after 1.3.0 have no internet permission.** Google's ML Kit adds one to send usage statistics to Google; the app now removes it, together with ML Kit's uploader. The 1.3.0 download and older ones still contain both.
+- The 3D photo cut-out runs inside **Google Play services**, a separate app on your phone. It downloads the cut-out model from Google, and Google may collect its own diagnostics there ([Google's ML Kit data page](https://developers.google.com/ml-kit/android-data-disclosure)). If you never use 3D photo, Make 3D or Auto select, it isn't involved.
+- Files leave the phone only when you share them yourself.
 
 ## Build from source
 
@@ -123,11 +132,11 @@ cd live-wallpaper-maker-android
 ./gradlew installDebug
 ```
 
-Tests: `./gradlew testDebugUnitTest` (JVM) and `./gradlew :engine:connectedDebugAndroidTest` (on a device or emulator: video baking, seamless loops, rotation, HDR fallback, rendering, transitions, intros).
+Tests: `./gradlew testDebugUnitTest` (JVM) and `./gradlew :engine:connectedDebugAndroidTest` (on an emulator, because it uninstalls the app afterwards: video baking, seamless loops, rotation, HDR fallback, rendering, transitions, intros, recovery after decoder errors). GitHub runs the JVM tests on every push.
 
 Project layout:
 
-- `engine/`: the wallpaper engine (OpenGL renderer, scene model, video/GIF/image sources, tilt sensor) and the clip baker. Only platform APIs plus a small JSON library.
+- `engine/`: the wallpaper engine (scene rules, frame timing, OpenGL drawing, video/GIF/image sources, tilt sensor) and the clip baker. Only platform APIs plus a small JSON library.
 - `app/`: the editor (Jetpack Compose), media import (incl. 3D photo cut-out with ML Kit), project storage and the `WallpaperService`.
 
 Release builds are signed when a `keystore.properties` file is present (not in git). Without it they build unsigned.

@@ -13,33 +13,35 @@ import android.os.FileObserver
 import android.os.PowerManager
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
+import android.util.Log
 import android.view.SurfaceHolder
 import androidx.core.content.ContextCompat
 import io.github.rdilipkumar.livewallpapermaker.data.Templates
+import io.github.rdilipkumar.livewallpapermaker.engine.RendererProblem
 import io.github.rdilipkumar.livewallpapermaker.engine.ScreenMode
 import io.github.rdilipkumar.livewallpapermaker.engine.TriggerEvent
 import io.github.rdilipkumar.livewallpapermaker.engine.WallpaperRenderer
-import io.github.rdilipkumar.livewallpapermaker.engine.model.ActiveWallpaper
 import io.github.rdilipkumar.livewallpapermaker.engine.model.ProjectJson
+import io.github.rdilipkumar.livewallpapermaker.engine.model.SavedFile
 import io.github.rdilipkumar.livewallpapermaker.engine.model.StorageLayout
-import kotlin.math.hypot
 
 /**
- * The live wallpaper. Runs in its own small process (":wallpaper") and only plays what the editor
+ * The live wallpaper. Runs in its own process (":wallpaper") and only plays what the editor
  * applied (files/active.json). It reloads by itself when that file is replaced.
  */
 class LiveWallpaperService : WallpaperService() {
 
   override fun onCreateEngine(): Engine = LwmEngine()
 
+  private companion object {
+    const val TAG = "LwmService"
+  }
+
   private inner class LwmEngine : Engine() {
     private val storage = StorageLayout(filesDir)
     private var renderer: WallpaperRenderer? = null
     private var observer: FileObserver? = null
-    private var active: ActiveWallpaper? = null
-    private var lastTapAt = 0L
-    private var lastTapX = 0f
-    private var lastTapY = 0f
+    private val doubleTap = DoubleTap()
     private var surfaceSet = false
 
     private val power by lazy { getSystemService(PowerManager::class.java) }
@@ -63,7 +65,14 @@ class LiveWallpaperService : WallpaperService() {
       super.onCreate(surfaceHolder)
       setTouchEventsEnabled(false)
       setOffsetNotificationsEnabled(true)
-      renderer = WallpaperRenderer(this@LiveWallpaperService, storage)
+      renderer = WallpaperRenderer(
+        this@LiveWallpaperService, storage,
+        object : WallpaperRenderer.Callbacks {
+          override fun onProblem(problem: RendererProblem) {
+            Log.e(TAG, "The wallpaper won't look as designed: $problem")
+          }
+        },
+      )
       loadActive()
       observer = object : FileObserver(storage.root, CLOSE_WRITE or MOVED_TO) {
         override fun onEvent(event: Int, path: String?) {
@@ -104,10 +113,16 @@ class LiveWallpaperService : WallpaperService() {
     }
 
     private fun loadActive() {
-      val loaded = ProjectJson.readActive(storage.activeFile)
-      active = loaded
-      renderer?.setProject(loaded?.project ?: Templates.fallbackWallpaper())
-      runCatching { notifyColorsChanged() }
+      val project = when (val saved = ProjectJson.readActive(storage.activeFile)) {
+        is SavedFile.Ok -> saved.value.project
+        is SavedFile.Unreadable -> {
+          Log.e(TAG, "The applied wallpaper can't be read, showing the built-in one", saved.cause)
+          Templates.fallbackWallpaper()
+        }
+        SavedFile.Missing -> Templates.fallbackWallpaper()
+      }
+      renderer?.setProject(project)
+      notifyColorsChanged()
     }
 
     private fun pushPower() {
@@ -126,7 +141,7 @@ class LiveWallpaperService : WallpaperService() {
     }
 
     override fun onSurfaceDestroyed(holder: SurfaceHolder) {
-      renderer?.setSurface(null, 0, 0)
+      renderer?.clearSurface()
       surfaceSet = false
       super.onSurfaceDestroyed(holder)
     }
@@ -145,16 +160,7 @@ class LiveWallpaperService : WallpaperService() {
     override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: Bundle?, resultRequested: Boolean): Bundle? {
       if (action == WallpaperManager.COMMAND_TAP) {
         renderer?.touch(x.toFloat(), y.toFloat())
-        val now = SystemClock.uptimeMillis()
-        val close = hypot(x - lastTapX, y - lastTapY) < 150f
-        if (now - lastTapAt < 400L && close) {
-          renderer?.trigger(TriggerEvent.DOUBLE_TAP)
-          lastTapAt = 0L
-        } else {
-          lastTapAt = now
-          lastTapX = x.toFloat()
-          lastTapY = y.toFloat()
-        }
+        if (doubleTap.isSecond(x.toFloat(), y.toFloat(), SystemClock.uptimeMillis())) renderer?.trigger(TriggerEvent.DOUBLE_TAP)
       }
       return null
     }
@@ -162,12 +168,13 @@ class LiveWallpaperService : WallpaperService() {
     override fun onComputeColors(): WallpaperColors? {
       val file = storage.activePoster
       if (!file.exists()) return null
-      return runCatching {
-        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-        BitmapFactory.decodeFile(file.path, opts)?.let { bmp ->
-          WallpaperColors.fromBitmap(bmp).also { bmp.recycle() }
-        }
-      }.getOrNull()
+      val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+      val bmp = BitmapFactory.decodeFile(file.path, opts)
+      if (bmp == null) {
+        Log.w(TAG, "The poster can't be read, so Android picks its own colours")
+        return null
+      }
+      return WallpaperColors.fromBitmap(bmp).also { bmp.recycle() }
     }
 
     override fun onZoomChanged(zoom: Float) {

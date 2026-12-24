@@ -1,9 +1,6 @@
 package io.github.rdilipkumar.livewallpapermaker.engine
 
-import android.app.KeyguardManager
 import android.content.Context
-import android.opengl.EGLSurface
-import android.os.BatteryManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -11,31 +8,21 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
-import io.github.rdilipkumar.livewallpapermaker.engine.gl.EglCore
-import io.github.rdilipkumar.livewallpapermaker.engine.gl.Fbo
-import io.github.rdilipkumar.livewallpapermaker.engine.model.BatteryBehavior
-import io.github.rdilipkumar.livewallpapermaker.engine.model.Conditions
-import io.github.rdilipkumar.livewallpapermaker.engine.model.Direction
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Energy
-import io.github.rdilipkumar.livewallpapermaker.engine.model.TouchKind
-import io.github.rdilipkumar.livewallpapermaker.engine.render.TouchFx
-import io.github.rdilipkumar.livewallpapermaker.engine.model.Geometry
 import io.github.rdilipkumar.livewallpapermaker.engine.model.MotionInput
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Scene
 import io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic
 import io.github.rdilipkumar.livewallpapermaker.engine.model.StorageLayout
-import io.github.rdilipkumar.livewallpapermaker.engine.model.Transition
-import io.github.rdilipkumar.livewallpapermaker.engine.model.TransitionType
-import io.github.rdilipkumar.livewallpapermaker.engine.render.Painter
-import io.github.rdilipkumar.livewallpapermaker.engine.render.SceneDrawer
+import io.github.rdilipkumar.livewallpapermaker.engine.model.TouchKind
+import io.github.rdilipkumar.livewallpapermaker.engine.render.BackgroundLoader
+import io.github.rdilipkumar.livewallpapermaker.engine.render.Graphics
 import io.github.rdilipkumar.livewallpapermaker.engine.render.SourceStore
-import io.github.rdilipkumar.livewallpapermaker.engine.render.Target
 import io.github.rdilipkumar.livewallpapermaker.engine.render.TiltSensor
-import java.util.Calendar
+import io.github.rdilipkumar.livewallpapermaker.engine.render.TouchFx
+import io.github.rdilipkumar.livewallpapermaker.engine.render.TouchTracker
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.math.max
 import kotlin.math.min
 
 enum class TriggerEvent { UNLOCK, DOUBLE_TAP, POWER_CHANGED, SCREEN_ON, SCREEN_OFF }
@@ -43,206 +30,222 @@ enum class TriggerEvent { UNLOCK, DOUBLE_TAP, POWER_CHANGED, SCREEN_ON, SCREEN_O
 /** Where this wallpaper instance shows: both screens, or only one (Android 14+ can use separate wallpapers). */
 enum class ScreenMode { BOTH, LOCK_ONLY, HOME_ONLY }
 
+/** Something the user should know about, because the picture won't look as designed. */
+sealed interface RendererProblem {
+  /** The phone's graphics could not be started, after several tries. */
+  data object GraphicsUnavailable : RendererProblem
+
+  /** The graphics chip refused these effects; everything else works. */
+  data class EffectsUnavailable(val effects: List<String>) : RendererProblem
+}
+
 /**
  * Plays a [Project] on a surface (the wallpaper's, or the editor's preview).
  *
- * Everything runs on one render thread. Frames are drawn only while visible, and only when something
- * changed or moves on its own; a still scene costs nothing after its first frame. Public methods are
- * safe to call from any thread.
+ * Owns the drawing thread and the frame loop; [SceneDirector] decides which scene shows, [FramePacer] when to
+ * draw, and [Graphics] holds everything OpenGL. Frames are drawn only while visible, and only when something
+ * changed or moves on its own. Public methods are safe to call from any thread.
  */
 class WallpaperRenderer(
   context: Context,
   private val storage: StorageLayout,
   private val callbacks: Callbacks = object : Callbacks {},
 ) {
+  /** Called on the drawing thread. */
   interface Callbacks {
-    /** Called on the render thread when a scene is fully on screen. */
+    /** A scene is fully on screen. */
     fun onSceneShown(sceneId: String) {}
+    fun onProblem(problem: RendererProblem) {}
   }
 
   /** The tilt, swipe and time used for the last frame (the editor draws its selection box with it). */
   @Volatile var lastMotion = MotionInput()
     private set
 
+  @Volatile var currentSceneId: String? = null
+    private set
+
+  /** Current scene time in seconds, for the editor's keyframe tools. */
+  val sceneTimeSec: Float get() = lastMotion.timeSec
+
+  /** How often the drawing thread woke up for a frame, and how many of those it drew (for tests). */
+  @Volatile internal var framesWoken = 0L
+    private set
+  @Volatile internal var framesDrawn = 0L
+    private set
+
   private val appContext = context.applicationContext
   private val thread = HandlerThread("lwm-render", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
   private val handler = Handler(thread.looper)
 
-  // ---- Render-thread state ----
-  private var egl: EglCore? = null
-  private var pbuffer: EGLSurface? = null
-  private var window: EGLSurface? = null
-  private var painter: Painter? = null
-  private var sources: SourceStore? = null
-  private var drawer: SceneDrawer? = null
-  private var fboFrom: Fbo? = null
-  private var fboTo: Fbo? = null
+  // ---- Drawing-thread state ----
+  private var graphics: Graphics? = null
+  private var surface: Any? = null
   private var width = 0
   private var height = 0
-  private var broken = false
+  private var graphicsFailures = 0
+  private var frameFailures = 0
+  private var released = false
 
   private var project: Project? = null
   private var visible = false
   private var userPaused = false
   private var swipe = 0.5f
   private var shadeZoom = 0f
-  private var autoScenes = true
-  private var screenMode = ScreenMode.BOTH
-  private var simulatedLock: Boolean? = null
-  private var timeOverride: Int? = null
-  private var batteryOverride: Int? = null
-  private val keyguard = appContext.getSystemService(KeyguardManager::class.java)
-  private class Touch(val x: Float, val y: Float, val startClock: Double)
-  private val touches = ArrayList<Touch>()
-  private var fboScene: Fbo? = null
   private var tiltAllowed = true
   private var manualTilt: Pair<Float, Float>? = null
+  private var batterySaverOn = false
+  private var thermal = PowerManager.THERMAL_STATUS_NONE
+
+  private val conditions = DeviceConditions(appContext)
+  private val pacer = FramePacer()
+  private val touches = TouchTracker()
+  private val loader = BackgroundLoader(handler) { handOver ->
+    withGraphics { handOver() }
+    redrawNow()
+  }
   // A tilt changes the picture: mark it for redrawing (a still scene doesn't redraw on its own).
   private val tilt = TiltSensor(appContext, handler) { markInteractive() }
+  private val director = SceneDirector(
+    conditions = conditions::current,
+    isLoaded = { scene -> project?.let { graphics?.sources?.sceneSettled(scene, it) } != false },
+    onSceneShown = { id ->
+      currentSceneId = id
+      callbacks.onSceneShown(id)
+    },
+  )
+
+  /** Scenes whose pictures and videos are loaded or loading. */
+  private var loadedScenes = emptyList<String>()
 
   /** While the phone is moving or pages are swiped, draw up to 60 fps even if the scene's cap is lower. */
   private var interactiveUntilMs = 0L
 
   /** Last time someone moved, touched, swiped or unlocked (battery saver lets animations rest after a while). */
-  private var lastInteractionMs = android.os.SystemClock.uptimeMillis()
+  private var lastInteractionMs = SystemClock.uptimeMillis()
 
-  private fun markInteractive() {
-    interactiveUntilMs = android.os.SystemClock.uptimeMillis() + INTERACTIVE_MS
-    lastInteractionMs = android.os.SystemClock.uptimeMillis()
-    dirty = true
-    requestFrame()
-  }
-  private var powerSave = false
-  private var thermal = PowerManager.THERMAL_STATUS_NONE
-
-  private var clockMs = 0.0
-  private var lastFrameNanos = 0L
-  private var lastDrawNanos = 0L
-  private var frameScheduled = false
+  private var clockMovedAt = 0L
+  private var scheduledForNanos = NOT_SCHEDULED
   private var dirty = true
-
-  private class Showing(val sceneId: String, var startClock: Double)
-  private var current: Showing? = null
-  private var next: Showing? = null
-  private var transition: Transition? = null
-  private var transitionStart = -1.0
-  private var preparingSince = 0.0
-  private var lastSwitchClock = 0.0
-  private var introReturnId: String? = null
-  private var introEndsAt = -1.0
-  private var lastRuleCheckMs = 0L
+  private var refreshAllTexts = false
+  private var wasMoving = false
+  private var waitingForMediaSince = 0L
 
   private val frameCallback = Choreographer.FrameCallback { t ->
-    frameScheduled = false
+    scheduledForNanos = NOT_SCHEDULED
     onFrame(t)
   }
-  private val stopDecodersRunnable = Runnable { sources?.stopVideos() }
+  private val stopDecoders = Runnable { withGraphics { it.sources.stopVideos() } }
+  private val wake = Runnable { requestFrame() }
+  private val recover = Runnable { recoverGraphics() }
   private val minuteTick = Runnable {
-    dirty = true
-    requestFrame()
+    changeScenes { director.checkRules(visible) }
+    redrawNow()
     scheduleMinuteTick()
   }
 
   // ---------------- Public API ----------------
 
-  /** [surface] is a Surface or SurfaceTexture; null means it was destroyed (this call then waits until it is released). */
-  fun setSurface(surface: Any?, w: Int, h: Int) {
-    if (surface == null) {
-      runSync { destroyWindow() }
-    } else {
-      handler.post { createWindow(surface, w, h) }
+  /** [surface] is a Surface or SurfaceTexture. */
+  fun setSurface(surface: Any, w: Int, h: Int) = post {
+    this.surface = surface
+    width = w
+    height = h
+    graphicsFailures = 0
+    attachSurface()
+  }
+
+  /**
+   * The surface is going away and must not be touched once this returns, so it waits for the drawing thread.
+   * That thread never does slow loading, so the wait is short; if it still takes longer than
+   * [SURFACE_WAIT_MS] this gives up (blocking longer would make Android report the app as frozen) and logs it.
+   */
+  fun clearSurface() {
+    val done = CountDownLatch(1)
+    if (!clearSurface { done.countDown() }) return
+    if (!done.await(SURFACE_WAIT_MS, TimeUnit.MILLISECONDS)) {
+      Log.e(TAG, "The drawing thread still used the surface after $SURFACE_WAIT_MS ms")
     }
   }
 
-  fun setSize(w: Int, h: Int) = handler.post {
+  /** Like the blocking version, but calls [onDone] (on the drawing thread) when the surface is free. False if already released. */
+  fun clearSurface(onDone: () -> Unit): Boolean = handler.post {
+    surface = null
+    cancelFrame()
+    graphics?.detach()
+    onDone()
+  }
+
+  fun setSize(w: Int, h: Int) = post {
     if (w > 0 && h > 0 && (w != width || h != height)) {
       width = w
       height = h
-      sources?.screenW = w
-      sources?.screenH = h
-      project?.let { p -> scenesOnScreen(p).forEach { sources?.prepare(it, p) } }
-      dirty = true
-      requestFrame()
+      loadScenes()
+      redrawNow()
     }
   }
 
-  fun setVisible(v: Boolean) = handler.post { applyVisible(v) }
+  fun setVisible(v: Boolean) = post { applyVisible(v) }
 
-  fun setProject(p: Project?) = handler.post { applyProject(p) }
+  fun setProject(p: Project?) = post {
+    project = p
+    director.setProject(p)
+    currentSceneId = director.currentSceneId
+    loadScenes()
+    redrawNow()
+  }
 
   /** Editor: jump to a scene. [animate] plays its transition. */
-  fun showScene(sceneId: String, animate: Boolean) = handler.post {
-    val p = project ?: return@post
-    val scene = p.scene(sceneId) ?: return@post
-    if (animate) goTo(scene, p) else {
-      finishTransitionNow(p)
-      if (current?.sceneId != scene.id) {
-        current = Showing(scene.id, clockMs)
-        currentSceneId = scene.id
-        sources?.prepare(scene, p)
-        releaseUnused(p)
-        updateTiltSensor()
-        dirty = true
-      }
-      requestFrame()
-    }
-  }
+  fun showScene(sceneId: String, animate: Boolean) = post { changeScenes { director.show(sceneId, animate) } }
 
   /** Launcher page offset, 0..1. */
-  fun setSwipe(x: Float) = handler.post {
+  fun setSwipe(x: Float) = post {
     if (x != swipe) {
       swipe = x.coerceIn(0f, 1f)
       markInteractive()
     }
   }
 
-  fun setScreenMode(mode: ScreenMode) = handler.post {
-    if (mode != screenMode) {
-      screenMode = mode
-      project?.let { checkSceneRules(it, force = true) }
-      requestFrame()
+  fun setScreenMode(mode: ScreenMode) = post {
+    if (mode != conditions.screenMode) {
+      conditions.screenMode = mode
+      recheckRules()
     }
   }
 
   /** Editor: pretend the lock screen is (true) or isn't (false) showing; null = real state. */
-  fun setSimulatedLock(locked: Boolean?) = handler.post {
-    simulatedLock = locked
-    project?.let { checkSceneRules(it, force = true) }
-    requestFrame()
+  fun setSimulatedLock(locked: Boolean?) = post {
+    conditions.simulatedLock = locked
+    recheckRules()
   }
 
   /** Editor: pretend it is this minute of the day (null = real time). Affects time rules and day colours. */
-  fun setTimeOverride(minuteOfDay: Int?) = handler.post {
-    timeOverride = minuteOfDay
-    project?.let { checkSceneRules(it, force = true) }
-    dirty = true
-    requestFrame()
+  fun setTimeOverride(minuteOfDay: Int?) = post {
+    conditions.timeOverride = minuteOfDay
+    recheckRules()
   }
 
   /** Editor: pretend the battery is at this level (null = real). */
-  fun setBatteryOverride(percent: Int?) = handler.post {
-    batteryOverride = percent
-    project?.let { checkSceneRules(it, force = true) }
-    requestFrame()
+  fun setBatteryOverride(percent: Int?) = post {
+    conditions.batteryOverride = percent
+    recheckRules()
   }
 
   /** A tap at [x],[y] (surface pixels): plays the project's tap effect. */
-  fun touch(x: Float, y: Float) = handler.post {
-    lastInteractionMs = android.os.SystemClock.uptimeMillis()
-    val p = project ?: return@post
-    if (p.settings.touch.kind == TouchKind.NONE) return@post
-    touches += Touch(x, y, clockMs)
-    while (touches.size > 6) touches.removeAt(0)
+  fun touch(x: Float, y: Float) = post {
+    lastInteractionMs = SystemClock.uptimeMillis()
+    if ((project?.settings?.touch?.kind ?: TouchKind.NONE) == TouchKind.NONE) return@post
+    moveClock()
+    touches.add(x, y, director.clockMs)
     requestFrame()
   }
 
   /** How far the notification shade is pulled down (0..1). The wallpaper zooms in a little when enabled. */
-  fun setShadeZoom(zoom: Float) = handler.post {
+  fun setShadeZoom(zoom: Float) = post {
     val z = zoom.coerceIn(0f, 1f)
     if (z != shadeZoom) {
       shadeZoom = z
-      dirty = true
-      requestFrame()
+      redrawNow()
     }
   }
 
@@ -250,742 +253,400 @@ class WallpaperRenderer(
    * Editor: when false, scenes only change when asked ([showScene]); no timers, time-of-day rules,
    * intros or triggers. The wallpaper always runs with it on.
    */
-  fun setAutoScenes(enabled: Boolean) = handler.post {
-    autoScenes = enabled
-    handler.removeCallbacks(wakeRunnable)
-    // Tilt scenes need every scene loaded, not just the one being edited.
-    project?.let { p ->
-      makeCurrent()
-      scenesOnScreen(p).forEach { sources?.prepare(it, p) }
-      releaseUnused(p)
-      updateTiltSensor()
-    }
-    dirty = true
-    requestFrame()
+  fun setAutoScenes(enabled: Boolean) = post {
+    handler.removeCallbacks(wake)
+    changeScenes { director.auto = enabled }
+    redrawNow()
   }
 
   /** Editor: turn the real tilt sensor on or off. */
-  fun setTiltAllowed(allowed: Boolean) = handler.post {
+  fun setTiltAllowed(allowed: Boolean) = post {
     tiltAllowed = allowed
     updateTiltSensor()
-    dirty = true
-    requestFrame()
+    redrawNow()
   }
 
   /** Editor: fake a tilt (-1..1); null returns to the sensor. */
-  fun setManualTilt(x: Float?, y: Float?) = handler.post {
+  fun setManualTilt(x: Float?, y: Float?) = post {
     manualTilt = if (x == null || y == null) null else x to y
-    dirty = true
-    requestFrame()
+    updateTiltSensor()
+    redrawNow()
   }
 
-  fun setPaused(paused: Boolean) = handler.post {
+  fun setPaused(paused: Boolean) = post {
     userPaused = paused
-    dirty = true
-    requestFrame()
+    redrawNow()
   }
 
-  fun setPowerState(batterySaver: Boolean, thermalStatus: Int) = handler.post {
-    powerSave = batterySaver
+  fun setPowerState(batterySaver: Boolean, thermalStatus: Int) = post {
+    batterySaverOn = batterySaver
     thermal = thermalStatus
-    dirty = true
-    requestFrame()
+    redrawNow()
   }
 
-  fun trigger(event: TriggerEvent) = handler.post { onTrigger(event) }
-
-  fun redraw() = handler.post {
-    dirty = true
-    requestFrame()
-  }
-
-  /** Current scene time in seconds, for the editor's keyframe tools. */
-  @Volatile
-  var sceneTimeSec: Float = 0f
-    private set
-
-  @Volatile
-  var currentSceneId: String? = null
-    private set
-
-  fun release() {
-    runSync {
-      tilt.stop()
-      handler.removeCallbacksAndMessages(null)
-      if (frameScheduled) Choreographer.getInstance().removeFrameCallback(frameCallback)
-      frameScheduled = false
-      releaseGl()
-    }
-    thread.quitSafely()
-  }
-
-  // ---------------- Render thread ----------------
-
-  private fun runSync(block: () -> Unit) {
-    if (Thread.currentThread() == thread) {
-      block()
-      return
-    }
-    val latch = CountDownLatch(1)
-    val posted = handler.post {
-      try {
-        block()
-      } finally {
-        latch.countDown()
+  fun trigger(event: TriggerEvent) = post {
+    lastInteractionMs = SystemClock.uptimeMillis()
+    conditions.refresh()
+    if (event == TriggerEvent.UNLOCK && conditions.simulatedLock == true) conditions.simulatedLock = false
+    changeScenes {
+      when (event) {
+        TriggerEvent.UNLOCK -> director.onUnlock(visible)
+        TriggerEvent.DOUBLE_TAP -> director.onDoubleTap()
+        TriggerEvent.POWER_CHANGED, TriggerEvent.SCREEN_ON, TriggerEvent.SCREEN_OFF -> director.checkRules(visible)
       }
     }
-    if (posted) latch.await(2, TimeUnit.SECONDS)
   }
 
-  private fun initGl() {
+  /** Frees everything, in the background. The surface must be gone or going ([clearSurface]). */
+  fun release() {
+    handler.post {
+      released = true
+      surface = null
+      visible = false
+      tilt.stop()
+      cancelFrame()
+      for (r in listOf(stopDecoders, wake, recover, minuteTick)) handler.removeCallbacks(r)
+      dropGraphics()
+      loader.close()
+      thread.quitSafely()
+    }
+  }
+
+  // ---------------- Graphics ----------------
+
+  private fun post(block: () -> Unit) {
+    handler.post { if (!released) block() }
+  }
+
+  /** Runs [block] with the OpenGL context active, if there is one. */
+  private inline fun withGraphics(block: (Graphics) -> Unit) {
+    val g = graphics ?: return
+    if (!g.enter()) return onFrameFailed(IllegalStateException("The graphics context can't be used"))
+    block(g)
+    if (g.painter.unavailable.isNotEmpty() && !effectsReported) {
+      effectsReported = true
+      callbacks.onProblem(RendererProblem.EffectsUnavailable(g.painter.unavailable.toList()))
+    }
+  }
+  private var effectsReported = false
+
+  private fun createGraphics() {
+    if (graphics != null) return
+    graphics = Graphics { SourceStore(appContext, storage, handler, loader) { requestFrame() } }
+    loadedScenes = emptyList()
+    if (!visible) graphics?.sources?.stopVideos()
+  }
+
+  private fun attachSurface() {
     try {
-      val core = EglCore()
-      egl = core
-      pbuffer = core.createPbuffer(1, 1).also { core.makeCurrent(it) }
-      painter = Painter()
-      val store = SourceStore(appContext, storage, handler) { requestFrame() }
-      sources = store
-      drawer = SceneDrawer(painter!!, store)
-    } catch (t: Throwable) {
-      Log.e(TAG, "GL init failed", t)
-      broken = true
+      createGraphics()
+      surface?.let { graphics?.attach(it) }
+      graphicsFailures = 0
+      loadScenes()
+      redrawNow()
+    } catch (e: RuntimeException) {
+      graphicsFailures++
+      dropGraphics()
+      val pause = backOff(graphicsFailures)
+      Log.e(TAG, "Graphics could not start ($graphicsFailures in a row), next try in $pause ms", e)
+      if (graphicsFailures == FAILURES_BEFORE_TELLING) callbacks.onProblem(RendererProblem.GraphicsUnavailable)
+      handler.removeCallbacks(recover)
+      if (visible) handler.postDelayed(recover, pause)
     }
   }
 
-  private fun makeCurrent(): Boolean {
-    val core = egl ?: return false
-    val s = window ?: pbuffer ?: return false
-    return core.makeCurrent(s)
+  /** Tries again after a failure: a few bad frames only need another go, more than that needs a fresh context. */
+  private fun recoverGraphics() {
+    if (surface == null || !visible) return
+    if (graphics?.hasWindow == true && frameFailures % FAILURES_BEFORE_RESTART != 0) return redrawNow()
+    dropGraphics()
+    attachSurface()
   }
 
-  private fun createWindow(surface: Any, w: Int, h: Int) {
-    if (broken) return
-    destroyWindow()
+  private fun dropGraphics() {
+    cancelFrame()
+    val g = graphics ?: return
+    graphics = null
+    loadedScenes = emptyList()
     try {
-      window = egl?.createWindowSurface(surface)
-      makeCurrent()
-      width = w
-      height = h
-      sources?.screenW = w
-      sources?.screenH = h
-      project?.let { p -> scenesOnScreen(p).forEach { sources?.prepare(it, p) } }
-      dirty = true
-      requestFrame()
-    } catch (t: Throwable) {
-      Log.e(TAG, "Window surface failed", t)
-      window = null
+      g.release()
+    } catch (e: RuntimeException) {
+      Log.w(TAG, "The old graphics context did not close cleanly", e)
     }
   }
 
-  private fun destroyWindow() {
-    val w = window ?: return
-    if (frameScheduled) Choreographer.getInstance().removeFrameCallback(frameCallback)
-    frameScheduled = false
-    egl?.let { core ->
-      pbuffer?.let { core.makeCurrent(it) }
-      core.releaseSurface(w)
-    }
-    window = null
-  }
+  private fun backOff(failures: Int): Long = min(MAX_RETRY_MS, FIRST_RETRY_MS shl min(failures - 1, 10))
 
-  private fun releaseGl() {
-    destroyWindow()
-    if (egl != null && pbuffer != null) {
-      makeCurrent()
-      sources?.releaseAll()
-      drawer?.release()
-      fboFrom?.release()
-      fboTo?.release()
-      fboScene?.release()
-      painter?.release()
-      egl?.releaseSurface(pbuffer!!)
-      egl?.release()
-    }
-    egl = null
-    pbuffer = null
-    painter = null
-    sources = null
-    drawer = null
-  }
+  // ---------------- What is on screen ----------------
 
   private fun applyVisible(v: Boolean) {
     if (v == visible) return
     visible = v
-    if (v) {
-      handler.removeCallbacks(stopDecodersRunnable)
-      lastInteractionMs = android.os.SystemClock.uptimeMillis()
-      makeCurrent()
-      sources?.startVideos()
-      lastFrameNanos = 0L
-      project?.let { checkSceneRules(it, force = true) }
-      updateTiltSensor()
-      scheduleMinuteTick()
-      dirty = true
-      requestFrame()
-    } else {
+    if (!v) {
       tilt.stop()
-      handler.removeCallbacks(minuteTick)
-      handler.removeCallbacks(wakeRunnable)
-      if (frameScheduled) Choreographer.getInstance().removeFrameCallback(frameCallback)
-      frameScheduled = false
-      handler.postDelayed(stopDecodersRunnable, HIDDEN_DECODER_TIMEOUT_MS)
-    }
-  }
-
-  private fun applyProject(p: Project?) {
-    makeCurrent()
-    val old = project
-    project = p
-    if (p == null) {
-      current = null
-      currentSceneId = null
-      next = null
-      transition = null
-      sources?.releaseAll()
-      drawer?.retainBlurs(emptySet())
-      dirty = true
-      requestFrame()
+      cancelFrame()
+      for (r in listOf(minuteTick, wake, recover)) handler.removeCallbacks(r)
+      handler.postDelayed(stopDecoders, HIDDEN_DECODER_TIMEOUT_MS)
       return
     }
-    if (old?.id != p.id) {
-      current = null
-      next = null
-      transition = null
-      transitionStart = -1.0
-      introReturnId = null
-    }
-    // Keep showing the same scene when the project is edited.
-    val cur = current
-    if (cur != null && p.scene(cur.sceneId) == null) current = null
-    val nx = next
-    if (nx != null && p.scene(nx.sceneId) == null) {
-      next = null
-      transition = null
-    }
-    if (current == null) {
-      val scene = if (autoScenes) SceneLogic.pickScene(p, conditions(), null) else p.scenes.firstOrNull()
-      if (scene != null) {
-        current = Showing(scene.id, clockMs)
-        lastSwitchClock = clockMs
-      }
-    }
-    currentSceneId = current?.sceneId
-    sources?.imageScale = if (p.settings.energy == Energy.SAVER) 1.0f else 1.5f
-    scenesOnScreen(p).forEach { sources?.prepare(it, p) }
-    releaseUnused(p)
+    handler.removeCallbacks(stopDecoders)
+    lastInteractionMs = SystemClock.uptimeMillis()
+    clockMovedAt = 0L
+    refreshAllTexts = true
+    frameFailures = 0
+    graphicsFailures = 0
+    if (surface != null && graphics?.hasWindow != true) attachSurface()
+    withGraphics { it.sources.startVideos() }
     updateTiltSensor()
     scheduleMinuteTick()
+    conditions.refresh()
+    recheckRules()
+  }
+
+  private fun recheckRules() {
+    changeScenes { director.checkRules(visible) }
+    redrawNow()
+  }
+
+  /** Runs [change] on the director, then loads what is needed now. */
+  private inline fun changeScenes(change: () -> Unit) {
+    moveClock()
+    change()
+    currentSceneId = director.currentSceneId
+    loadScenesIfChanged()
     dirty = true
     requestFrame()
   }
 
-  private fun scenesOnScreen(p: Project): List<Scene> =
-    if (tiltMode(p)) SceneLogic.tiltScenes(p, conditions())
-    else listOfNotNull(current?.let { p.scene(it.sceneId) }, next?.let { p.scene(it.sceneId) })
-
-  /** "Tilt to switch scenes" is on and the wallpaper picks scenes itself (while editing, the chosen scene shows). */
-  private fun tiltMode(p: Project): Boolean =
-    autoScenes && p.switching.byTilt != null && SceneLogic.tiltScenes(p, conditions()).size >= 2
-
-  /** This frame's tilt scenes: the list, the first visible one and how far towards the next (null when off). */
-  private class TiltView(val scenes: List<Scene>, val index: Int, val blend: Float) {
-    val visible: List<Scene> get() = if (blend > BLEND_EPS) listOf(scenes[index], scenes[index + 1]) else listOf(scenes[index])
-  }
-  private var tiltView: TiltView? = null
-
-  private fun computeTiltView(p: Project): TiltView? {
-    val sw = p.switching.byTilt ?: return null
-    if (!autoScenes) return null
-    val scenes = SceneLogic.tiltScenes(p, conditions())
-    if (scenes.size < 2) return null
-    val manual = manualTilt
-    val deg = if (manual != null) (if (sw.forward) manual.second else manual.first) * MANUAL_TILT_DEG
-    else if (sw.forward) tilt.degY else tilt.degX
-    val (i, k) = SceneLogic.tiltPosition(sw, scenes.size, deg)
-    return if (k >= 1f - BLEND_EPS) TiltView(scenes, i + 1, 0f) else TiltView(scenes, i, k)
+  private fun loadScenesIfChanged() {
+    if (graphics != null && director.scenesNeeded().map { it.id } != loadedScenes) loadScenes()
   }
 
-  private fun releaseUnused(p: Project) {
-    val on = scenesOnScreen(p)
-    sources?.retainOnly(on, p)
-    drawer?.retainBlurs(on.map { it.id }.toSet())
+  /** Loads the media of every scene needed now and frees the rest. */
+  private fun loadScenes() {
+    withGraphics { g ->
+      g.sources.screenW = width
+      g.sources.screenH = height
+      val p = project
+      if (p == null) {
+        g.sources.releaseAll()
+      } else {
+        g.sources.imageScale = if (p.settings.energy == Energy.SAVER) 1.0f else 1.5f
+        val scenes = director.scenesNeeded()
+        scenes.forEach { g.sources.prepare(it, p) }
+        g.sources.retainOnly(scenes, p)
+      }
+      loadedScenes = director.scenesNeeded().map { it.id }
+      g.drawer.retainBlurs(loadedScenes.toSet())
+    }
+    updateTiltSensor()
+    scheduleMinuteTick()
   }
 
   private fun updateTiltSensor() {
     val p = project
-    val byTilt = p != null && tiltMode(p)
+    val byTilt = director.byTilt
     val wanted = visible && tiltAllowed && manualTilt == null && p != null &&
-      (byTilt || scenesOnScreen(p).any { SceneLogic.sceneUsesTilt(it) })
+      (byTilt || director.scenesNeeded().any { SceneLogic.sceneUsesTilt(it) })
     // Tilt scenes keep a held angle; otherwise the rest pose slowly follows how the phone is held.
     tilt.follow = !byTilt
     tilt.lowRate = p?.settings?.energy == Energy.SAVER
     if (wanted) tilt.start() else tilt.stop()
   }
 
-  private fun requestFrame() {
-    if (frameScheduled || !visible || window == null || broken) return
-    frameScheduled = true
-    Choreographer.getInstance().postFrameCallback(frameCallback)
-  }
-
+  /** Wakes a still wallpaper once a minute when it shows the time or has scenes with time or battery rules. */
   private fun scheduleMinuteTick() {
     handler.removeCallbacks(minuteTick)
     val p = project ?: return
     if (!visible) return
-    val clockText = scenesOnScreen(p).any { s -> sources?.hasClockText(s.id) == true || SceneLogic.sceneUsesClock(s) }
-    if (!clockText && p.settings.dayCycle <= 0f) return
+    val sources = graphics?.sources
+    val needed = p.settings.dayCycle > 0f ||
+      (director.auto && p.scenes.any { it.timeWindow != null || it.batteryBelow > 0 }) ||
+      director.scenesNeeded().any { s -> sources?.hasClockText(s.id) == true || SceneLogic.sceneUsesClock(s) }
+    if (!needed) return
     val now = System.currentTimeMillis()
     handler.postDelayed(minuteTick, 60_000L - now % 60_000L + 50L)
   }
 
-  /** Frame interval in ns, or null when the wallpaper should freeze (battery saver "pause", overheating). */
-  private fun frameIntervalNanos(p: Project): Long? {
-    var fps = when (p.settings.energy) {
-      Energy.SAVER -> min(p.settings.fpsCap, 24)
-      Energy.BALANCED -> p.settings.fpsCap
-      Energy.SMOOTH -> 60
-    }.coerceIn(10, 60)
-    if (powerSave) when (p.settings.batterySaver) {
-      BatteryBehavior.KEEP -> Unit
-      BatteryBehavior.REDUCE -> fps = min(fps, 15)
-      BatteryBehavior.PAUSE -> return null
-    }
-    if (thermal >= PowerManager.THERMAL_STATUS_CRITICAL) return null
-    if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) fps = min(fps, 15)
-    else if (!powerSave && android.os.SystemClock.uptimeMillis() < interactiveUntilMs) {
-      fps = max(fps, if (p.settings.energy == Energy.SAVER) 40 else 60)
-    }
-    return 1_000_000_000L / fps
+  // ---------------- Frame loop ----------------
+
+  private fun markInteractive() {
+    lastInteractionMs = SystemClock.uptimeMillis()
+    interactiveUntilMs = lastInteractionMs + INTERACTIVE_MS
+    redrawNow()
+  }
+
+  private fun redrawNow() {
+    dirty = true
+    requestFrame()
+  }
+
+  /** Asks for a frame at the next refresh that may be drawn, sleeping through the ones before it. */
+  private fun requestFrame() {
+    if (!visible || released || graphics?.hasWindow != true) return
+    val at = pacer.wakeAt(frameInterval())
+    if (scheduledForNanos != NOT_SCHEDULED && scheduledForNanos <= at + 1_000_000L) return
+    cancelFrame()
+    scheduledForNanos = at
+    val delayMs = (at.coerceAtLeast(0L) - System.nanoTime()) / 1_000_000L
+    if (delayMs > 0) Choreographer.getInstance().postFrameCallbackDelayed(frameCallback, delayMs)
+    else Choreographer.getInstance().postFrameCallback(frameCallback)
+  }
+
+  private fun cancelFrame() {
+    if (scheduledForNanos == NOT_SCHEDULED) return
+    Choreographer.getInstance().removeFrameCallback(frameCallback)
+    scheduledForNanos = NOT_SCHEDULED
+  }
+
+  /** Null while the wallpaper is frozen (battery saver "pause", overheating). */
+  private fun frameInterval(): Long? {
+    val settings = project?.settings ?: return null
+    val interactive = SystemClock.uptimeMillis() < interactiveUntilMs
+    return FrameRate.choose(settings, batterySaverOn, thermal, interactive)?.let { FramePacer.SECOND / it }
   }
 
   private fun onFrame(frameNanos: Long) {
-    if (!visible || window == null || broken) return
+    val g = graphics ?: return
+    if (!visible || !g.hasWindow) return
+    framesWoken++
     try {
-      frame(frameNanos)
-    } catch (t: Throwable) {
-      Log.e(TAG, "Frame failed", t)
-      dirty = false
+      check(g.enter()) { "The graphics context can't be used" }
+      frame(g, frameNanos)
+      frameFailures = 0
+    } catch (e: RuntimeException) {
+      onFrameFailed(e)
+    } catch (e: OutOfMemoryError) {
+      onFrameFailed(e)
     }
   }
 
-  private fun frame(frameNanos: Long) {
+  private fun onFrameFailed(e: Throwable) {
+    frameFailures++
+    val pause = backOff(frameFailures)
+    Log.e(TAG, "Frame failed ($frameFailures in a row), next try in $pause ms", e)
+    handler.removeCallbacks(recover)
+    handler.postDelayed(recover, pause)
+  }
+
+  private fun frame(g: Graphics, frameNanos: Long) {
     val p = project
-    if (p == null) {
-      if (dirty && makeCurrent()) {
-        painter?.use(Target(null, width, height))
-        painter?.clear(0xFF000000.toInt())
-        egl?.swap(window!!)
-        dirty = false
-      }
-      return
-    }
-    val interval = frameIntervalNanos(p)
-    // Battery saver: once the phone has been still for a while, animations rest until it's used again.
-    val resting = p.settings.energy == Energy.SAVER && autoScenes && next == null &&
-      android.os.SystemClock.uptimeMillis() - lastInteractionMs > REST_AFTER_MS
-    val frozen = interval == null || userPaused || resting
-    // Real time while visible (also across idle gaps, so scene timers fire); stopped while frozen.
-    if (lastFrameNanos != 0L && !frozen) clockMs += (frameNanos - lastFrameNanos) / 1_000_000.0
-    lastFrameNanos = if (frozen) 0L else frameNanos
-    makeCurrent()
+    val interval = frameInterval()
+    val frozen = p == null || isFrozen(p)
+    moveClock(frameNanos)
 
-    tiltView = computeTiltView(p)
-    if (tiltView == null) updateDirector(p)
-    val src = sources ?: return
-    if (!frozen) src.tickVideos { id -> sceneTimeUs(id) }
-    val newFrame = src.latchVideos()
-    val onScreen = tiltView?.visible ?: scenesOnScreen(p)
-    if (src.refreshTexts(System.currentTimeMillis(), onScreen.map { it.id }.toSet())) dirty = true
+    loadScenesIfChanged()
+    val view = director.advance(tiltDegrees())
+    currentSceneId = director.currentSceneId
+    loadScenesIfChanged()
 
-    val transitioning = next != null
-    touches.removeAll { clockMs - it.startClock > touchLifeMs(p) }
-    val animated = !frozen && (transitioning || touches.isNotEmpty() || onScreen.any { SceneLogic.sceneIsAnimated(it, p) })
-    val due = interval == null || frameNanos - lastDrawNanos >= interval - 2_000_000L
-    if ((dirty || newFrame || animated) && due) {
-      draw(p)
-      lastDrawNanos = frameNanos
+    if (!frozen) g.sources.tickVideos { id -> director.sceneTimeMs(id, view)?.let { (it * 1000.0).toLong() } }
+    if (g.sources.latchVideos()) dirty = true
+    if (g.sources.refreshTexts(System.currentTimeMillis(), loadedScenes.toSet(), refreshAllTexts)) dirty = true
+    refreshAllTexts = false
+
+    val taps = touches.active(p?.settings?.touch?.kind ?: TouchKind.NONE, director.clockMs)
+    val moving = !frozen &&
+      (director.inTransition || taps.isNotEmpty() || view.scenes.any { SceneLogic.sceneIsAnimated(it, p, timeSec(it, view)) })
+    // Whatever just stopped gets one more frame, in its final place.
+    if (wasMoving && !moving) dirty = true
+    wasMoving = moving
+
+    val waiting = isWaitingForMedia(g, p, view)
+    if ((dirty || moving) && !waiting && pacer.isDue(frameNanos, interval)) {
+      draw(g, p, view, taps)
+      pacer.drawn(frameNanos, interval)
+      framesDrawn++
       dirty = false
     }
-    if (animated || dirty || (next != null && !frozen) || newFrame) {
-      requestFrame()
-    } else if (!frozen) {
-      scheduleWake(p)
+    if (moving || dirty) requestFrame() else if (!frozen) scheduleWake()
+  }
+
+  private fun isFrozen(p: Project): Boolean = frameInterval() == null || userPaused || isResting(p)
+
+  /**
+   * Real time while visible, stopped while frozen. A still wallpaper draws no frames, so the clock also has to catch
+   * up when something happens: a tap or a scene change must start now, not when the last frame was drawn.
+   */
+  private fun moveClock(nowNanos: Long = System.nanoTime()) {
+    val p = project
+    if (!visible || p == null || isFrozen(p)) {
+      clockMovedAt = 0L
+      return
     }
+    if (clockMovedAt != 0L) director.clockMs += (nowNanos - clockMovedAt).coerceAtLeast(0L) / 1_000_000.0
+    clockMovedAt = maxOf(nowNanos, clockMovedAt)
+  }
+
+  /** Battery saver: once the phone has been still for a while, animations rest until it's used again. */
+  private fun isResting(p: Project): Boolean =
+    p.settings.energy == Energy.SAVER && director.auto && !director.inTransition &&
+      SystemClock.uptimeMillis() - lastInteractionMs > REST_AFTER_MS
+
+  /** Keeps the last picture up (for a moment) while a new scene's media loads, instead of flashing black. */
+  private fun isWaitingForMedia(g: Graphics, p: Project?, view: StageView): Boolean {
+    val loaded = p == null || view.scenes.all { g.sources.sceneSettled(it, p) }
+    if (loaded) {
+      waitingForMediaSince = 0L
+      return false
+    }
+    val now = SystemClock.uptimeMillis()
+    if (waitingForMediaSince == 0L) waitingForMediaSince = now
+    return now - waitingForMediaSince < MEDIA_WAIT_MS
   }
 
   /** While idle, wake up in time for the next timed event (scene timer, end of an intro). */
-  private fun scheduleWake(p: Project) {
-    handler.removeCallbacks(wakeRunnable)
-    if (!autoScenes) return
-    var waitMs = Double.MAX_VALUE
-    val timer = p.switching.timerSec
-    if (timer > 0 && SceneLogic.eligibleScenes(p, conditions()).size > 1) {
-      waitMs = minOf(waitMs, lastSwitchClock + timer * 1000.0 - clockMs)
-    }
-    if (introReturnId != null && introEndsAt >= 0) waitMs = minOf(waitMs, introEndsAt - clockMs)
-    if (waitMs == Double.MAX_VALUE) return
-    handler.postDelayed(wakeRunnable, waitMs.toLong().coerceIn(16L, 3_600_000L))
+  private fun scheduleWake() {
+    handler.removeCallbacks(wake)
+    val waitMs = director.nextEventInMs() ?: return
+    handler.postDelayed(wake, waitMs.toLong().coerceIn(16L, 3_600_000L))
   }
 
-  private val wakeRunnable = Runnable { requestFrame() }
-
-  private fun sceneTimeUs(sceneId: String): Long? {
-    tiltView?.let { tv ->
-      // Tilt scenes share one clock; videos in scenes out of view wait.
-      return if (tv.visible.any { it.id == sceneId }) (clockMs * 1000.0).toLong() else null
-    }
-    val s = when (sceneId) {
-      current?.sceneId -> current
-      next?.sceneId -> next
-      else -> null
-    } ?: return null
-    return ((clockMs - s.startClock) * 1000.0).toLong().coerceAtLeast(0L)
+  private fun tiltDegrees(): Float {
+    val forward = project?.switching?.byTilt?.forward == true
+    val manual = manualTilt ?: return if (forward) tilt.degY else tilt.degX
+    return (if (forward) manual.second else manual.first) * MANUAL_TILT_DEG
   }
 
-  private fun motionFor(sceneId: String): MotionInput {
-    val s = if (current?.sceneId == sceneId) current else next
-    val t = if (tiltView != null) (clockMs / 1000.0).toFloat() else ((clockMs - (s?.startClock ?: clockMs)) / 1000.0).toFloat()
+  private fun timeSec(scene: Scene, view: StageView): Float = ((director.sceneTimeMs(scene.id, view) ?: 0.0) / 1000.0).toFloat()
+
+  private fun motionFor(scene: Scene, view: StageView): MotionInput {
     val (tx, ty) = manualTilt ?: (tilt.x to tilt.y)
-    return MotionInput(timeSec = t, swipe = swipe, tiltX = tx, tiltY = ty, hour = minuteOfDay() / 60f)
+    return MotionInput(timeSec = timeSec(scene, view), swipe = swipe, tiltX = tx, tiltY = ty, hour = conditions.minuteOfDay / 60f)
   }
 
-  private fun draw(p: Project) {
-    val pt = painter ?: return
-    val dr = drawer ?: return
-    val core = egl ?: return
-    val win = window ?: return
+  private fun draw(g: Graphics, p: Project?, view: StageView, taps: List<TouchFx>) {
     if (width <= 0 || height <= 0) return
-    pt.setScreenWidth(width)
-    pt.screenZoom = if (p.settings.zoomOnShade) 1f + 0.07f * shadeZoom else 1f
-    pt.dayTint = if (p.settings.dayCycle > 0f) SceneLogic.dayTint(minuteOfDay(), p.settings.dayCycle) else null
-    val touch = p.settings.touch
-    val fx = activeTouches(p)
-    val ripple = touch.kind == TouchKind.RIPPLE && fx.isNotEmpty()
-    // With water ripples the finished picture goes to a buffer first, then gets bent on the way to the screen.
-    val out = if (ripple) {
-      val f = ensureFbo(fboScene, false).also { fboScene = it }
-      Target(f, width, height)
-    } else Target(null, width, height)
-
-    val cur = current?.let { p.scene(it.sceneId) }
-    val nxt = next?.let { p.scene(it.sceneId) }
-    val tr = transition
-    val progress = transitionProgress()
-    val tv = tiltView
-    if (tv != null) {
-      val a = tv.scenes[tv.index]
-      if (tv.blend <= BLEND_EPS) {
-        pt.use(out)
-        dr.draw(a, p, motionFor(a.id), width, height)
-      } else {
-        // Between two tilt scenes: draw both and blend them with the chosen look.
-        val b = tv.scenes[tv.index + 1]
-        val look = p.switching.byTilt?.look ?: TransitionType.CROSSFADE
-        val needMips = look == TransitionType.BLUR
-        val from = ensureFbo(fboFrom, needMips).also { fboFrom = it }
-        val to = ensureFbo(fboTo, needMips).also { fboTo = it }
-        pt.use(Target(from, width, height))
-        dr.draw(a, p, motionFor(a.id), width, height)
-        pt.use(Target(to, width, height))
-        dr.draw(b, p, motionFor(b.id), width, height)
-        if (needMips) { from.generateMipmaps(); to.generateMipmaps() }
-        pt.use(out)
-        drawTransition(pt, Transition(type = if (look == TransitionType.CUT) TransitionType.CROSSFADE else look, direction = Direction.LEFT), tv.blend, from, to)
-      }
-    } else if (cur != null && nxt != null && tr != null && progress != null) {
-      val needMips = tr.type == TransitionType.BLUR
-      val from = ensureFbo(fboFrom, needMips).also { fboFrom = it }
-      val to = ensureFbo(fboTo, needMips).also { fboTo = it }
-      pt.use(Target(from, width, height))
-      dr.draw(cur, p, motionFor(cur.id), width, height)
-      pt.use(Target(to, width, height))
-      dr.draw(nxt, p, motionFor(nxt.id), width, height)
-      if (needMips) {
-        from.generateMipmaps()
-        to.generateMipmaps()
-      }
-      pt.use(out)
-      drawTransition(pt, tr, progress, from, to)
-    } else if (cur != null) {
-      pt.use(out)
-      dr.draw(cur, p, motionFor(cur.id), width, height)
-    } else {
-      pt.use(out)
-      pt.clear(0xFF000000.toInt())
-    }
-    if (ripple) {
-      pt.use(Target(null, width, height))
-      pt.drawRipples(out.fbo!!.texture, fx, touch.size.coerceIn(0.3f, 2.5f))
-    } else if (fx.isNotEmpty()) {
-      pt.use(Target(null, width, height))
-      for (t in fx) when (touch.kind) {
-        TouchKind.SPARKLES -> pt.drawSparkles(t, touch.color, touch.size)
-        TouchKind.GLOW -> pt.drawGlow(t, touch.color, touch.size)
-        else -> Unit
-      }
-    }
-    lastMotion = motionFor(current?.sceneId ?: "")
-    sceneTimeSec = lastMotion.timeSec
-    core.swap(win)
+    val painter = g.painter
+    val day = p?.settings?.dayCycle ?: 0f
+    painter.setScreenWidth(width)
+    painter.screenZoom = if (p?.settings?.zoomOnShade == true) 1f + 0.07f * shadeZoom else 1f
+    painter.dayTint = if (day > 0f) SceneLogic.dayTint(conditions.minuteOfDay, day) else null
+    g.composer.draw(view, p ?: EMPTY, width, height, { motionFor(it, view) }, taps)
+    view.scenes.firstOrNull()?.let { lastMotion = motionFor(it, view) }
+    g.show()
   }
 
-  private fun touchLifeMs(p: Project): Double = when (p.settings.touch.kind) {
-    TouchKind.RIPPLE -> 1800.0
-    TouchKind.SPARKLES -> 1500.0
-    TouchKind.GLOW -> 1300.0
-    TouchKind.NONE -> 0.0
-  }
-
-  private fun activeTouches(p: Project): List<TouchFx> {
-    val life = touchLifeMs(p)
-    if (life <= 0.0 || touches.isEmpty()) return emptyList()
-    return touches.mapNotNull { t ->
-      val age = clockMs - t.startClock
-      if (age < 0 || age > life) null else TouchFx(t.x, t.y, (age / life).toFloat(), (age / 1000.0).toFloat())
-    }
-  }
-
-  private fun ensureFbo(existing: Fbo?, mipmap: Boolean): Fbo {
-    if (existing != null && existing.width == width && existing.height == height && (!mipmap || mipmapped.contains(existing))) {
-      return existing
-    }
-    existing?.release()
-    mipmapped.remove(existing)
-    return Fbo(width, height, mipmap).also { if (mipmap) mipmapped += it }
-  }
-
-  private val mipmapped = HashSet<Fbo>()
-
-  private fun drawTransition(pt: Painter, tr: Transition, rawProgress: Float, from: Fbo, to: Fbo) {
-    val p = Geometry.ease(io.github.rdilipkumar.livewallpapermaker.engine.model.Easing.EASE_IN_OUT, rawProgress)
-    val (dx, dy) = when (tr.direction) {
-      Direction.LEFT -> -1f to 0f
-      Direction.RIGHT -> 1f to 0f
-      Direction.UP -> 0f to 1f
-      Direction.DOWN -> 0f to -1f
-    }
-    when (tr.type) {
-      TransitionType.FLIP_3D -> {
-        pt.clear(0xFF000000.toInt())
-        val vertical = tr.direction == Direction.UP || tr.direction == Direction.DOWN
-        val sign = if (tr.direction == Direction.LEFT || tr.direction == Direction.DOWN) 1f else -1f
-        val angle = p * 180f
-        val shade = kotlin.math.sin(Math.toRadians(angle.toDouble())).toFloat() * 0.35f
-        if (angle < 90f) pt.drawTilted(from.texture, sign * angle, vertical, 0f, shade)
-        else pt.drawTilted(to.texture, sign * (angle - 180f), vertical, 0f, shade)
-      }
-      TransitionType.CUBE -> {
-        pt.clear(0xFF000000.toInt())
-        val vertical = tr.direction == Direction.UP || tr.direction == Direction.DOWN
-        val sign = if (tr.direction == Direction.LEFT || tr.direction == Direction.DOWN) 1f else -1f
-        val half = (if (vertical) height else width) / 2f
-        val angle = p * 90f
-        pt.drawTilted(from.texture, sign * angle, vertical, half, p * 0.45f)
-        pt.drawTilted(to.texture, sign * (angle - 90f), vertical, half, (1f - p) * 0.45f)
-      }
-      else -> pt.drawTransition(from.texture, to.texture, transitionCode(tr.type), p, dx, dy, tr.color)
-    }
-  }
-
-  private fun transitionCode(type: TransitionType): Int = when (type) {
-    TransitionType.CUT, TransitionType.CROSSFADE -> 1
-    TransitionType.FADE_COLOR -> 2
-    TransitionType.SLIDE -> 3
-    TransitionType.PUSH -> 4
-    TransitionType.ZOOM_IN -> 5
-    TransitionType.ZOOM_OUT -> 6
-    TransitionType.FLIP_3D -> 7
-    TransitionType.CUBE -> 8
-    TransitionType.CIRCLE -> 9
-    TransitionType.WIPE -> 10
-    TransitionType.DISSOLVE -> 11
-    TransitionType.BLUR -> 12
-  }
-
-  /** null while the next scene is still loading. */
-  private fun transitionProgress(): Float? {
-    val tr = transition ?: return null
-    if (transitionStart < 0) return null
-    val d = tr.durationMs.coerceAtLeast(1)
-    return ((clockMs - transitionStart) / d).toFloat().coerceIn(0f, 1f)
-  }
-
-  // ---------------- Scene director ----------------
-
-  private fun updateDirector(p: Project) {
-    val nx = next
-    if (nx != null) {
-      val nextScene = p.scene(nx.sceneId)
-      if (transitionStart < 0) {
-        val ready = nextScene == null || sources?.sceneReady(nextScene) != false
-        if (ready || clockMs - preparingSince > PREPARE_TIMEOUT_MS) {
-          val tr = transition
-          if (tr == null || tr.type == TransitionType.CUT || tr.durationMs <= 0) {
-            finishTransitionNow(p)
-          } else {
-            transitionStart = clockMs
-            nx.startClock = clockMs
-          }
-        }
-      } else if ((transitionProgress() ?: 0f) >= 1f) {
-        finishTransitionNow(p)
-      }
-      return
-    }
-    if (!autoScenes) return
-    val cur = current ?: return
-    val curScene = p.scene(cur.sceneId) ?: return
-
-    val returnId = introReturnId
-    if (curScene.isIntro && returnId != null) {
-      if (introEndsAt >= 0 && clockMs >= introEndsAt) {
-        introReturnId = null
-        introEndsAt = -1.0
-        val back = p.scene(returnId) ?: SceneLogic.pickScene(p, conditions(), null)
-        if (back != null) goTo(back, p)
-      }
-      return
-    }
-
-    val timer = p.switching.timerSec
-    if (timer > 0 && clockMs - lastSwitchClock >= timer * 1000.0) {
-      SceneLogic.nextScene(p, cur.sceneId, conditions())?.let { goTo(it, p) }
-      lastSwitchClock = clockMs
-      return
-    }
-    checkSceneRules(p, force = false)
-  }
-
-  /** Moves away from the current scene when its time window / charging rule no longer allows it. */
-  private fun checkSceneRules(p: Project, force: Boolean) {
-    if (!autoScenes) return
-    val now = SystemClock.uptimeMillis()
-    if (!force && now - lastRuleCheckMs < RULE_CHECK_MS) return
-    lastRuleCheckMs = now
-    if (next != null) return
-    val cur = current ?: return
-    val curScene = p.scene(cur.sceneId) ?: return
-    if (curScene.isIntro) return
-    val eligible = SceneLogic.eligibleScenes(p, conditions())
-    if (eligible.none { it.id == cur.sceneId }) eligible.firstOrNull()?.let { if (visible) goTo(it, p) else switchInstantly(it, p) }
-  }
-
-  /** Changes scene with no transition (used while the wallpaper can't be seen, e.g. screen off). */
-  private fun switchInstantly(scene: Scene, p: Project) {
-    finishTransitionNow(p)
-    if (current?.sceneId == scene.id) return
-    current = Showing(scene.id, clockMs)
-    currentSceneId = scene.id
-    lastSwitchClock = clockMs
-    sources?.prepare(scene, p)
-    releaseUnused(p)
-    updateTiltSensor()
-    dirty = true
-  }
-
-  private fun goTo(scene: Scene, p: Project) {
-    finishTransitionNow(p)
-    if (current?.sceneId == scene.id) return
-    sources?.prepare(scene, p)
-    next = Showing(scene.id, clockMs)
-    transition = scene.transitionIn
-    transitionStart = -1.0
-    preparingSince = clockMs
-    lastSwitchClock = clockMs
-    updateTiltSensor()
-    dirty = true
-    requestFrame()
-  }
-
-  private fun finishTransitionNow(p: Project) {
-    val nx = next ?: return
-    if (transitionStart < 0) nx.startClock = clockMs
-    current = nx
-    next = null
-    transition = null
-    transitionStart = -1.0
-    lastSwitchClock = clockMs
-    val scene = p.scene(nx.sceneId)
-    if (scene != null && scene.isIntro && introReturnId != null) {
-      introEndsAt = clockMs + SceneLogic.introDurationMs(scene, p)
-    }
-    releaseUnused(p)
-    updateTiltSensor()
-    scheduleMinuteTick()
-    currentSceneId = nx.sceneId
-    callbacks.onSceneShown(nx.sceneId)
-    dirty = true
-  }
-
-  private fun onTrigger(event: TriggerEvent) {
-    lastInteractionMs = android.os.SystemClock.uptimeMillis()
-    val p = project ?: return
-    if (!autoScenes) return
-    when (event) {
-      TriggerEvent.UNLOCK -> {
-        if (simulatedLock == true) simulatedLock = false
-        val intro = SceneLogic.introScene(p)
-        if (intro != null) {
-          // After the intro, go to the scene meant for the home screen (it may differ from the lock-screen one).
-          val home = SceneLogic.pickScene(p, conditions(), next?.sceneId ?: current?.sceneId)?.id
-            ?: next?.sceneId ?: current?.sceneId
-          if (home != null && home != intro.id) {
-            introReturnId = home
-            introEndsAt = -1.0
-            goTo(intro, p)
-            return
-          }
-        }
-        if (p.switching.onUnlock) {
-          SceneLogic.nextScene(p, current?.sceneId, conditions())?.let { goTo(it, p) }
-        } else {
-          checkSceneRules(p, force = true)
-        }
-      }
-      TriggerEvent.DOUBLE_TAP -> if (p.switching.onDoubleTap) {
-        SceneLogic.nextScene(p, current?.sceneId, conditions())?.let { goTo(it, p) }
-      }
-      TriggerEvent.POWER_CHANGED, TriggerEvent.SCREEN_ON, TriggerEvent.SCREEN_OFF -> checkSceneRules(p, force = true)
-    }
-    requestFrame()
-  }
-
-  private fun minuteOfDay(): Int {
-    timeOverride?.let { return it }
-    val c = Calendar.getInstance()
-    return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
-  }
-
-  private fun isLocked(): Boolean = simulatedLock ?: when (screenMode) {
-    ScreenMode.LOCK_ONLY -> true
-    ScreenMode.HOME_ONLY -> false
-    ScreenMode.BOTH -> runCatching { keyguard?.isKeyguardLocked == true }.getOrDefault(false)
-  }
-
-  private fun batteryLevel(): Int = batteryOverride ?: runCatching {
-    appContext.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-  }.getOrNull()?.takeIf { it in 0..100 } ?: 100
-
-  private fun conditions(): Conditions = Conditions(minuteOfDay(), isCharging(), isLocked(), batteryLevel())
-
-  private fun isCharging(): Boolean =
-    runCatching { appContext.getSystemService(BatteryManager::class.java)?.isCharging == true }.getOrDefault(false)
-
-  // Last in the class so every field above is initialised before the render thread starts using them.
+  // Last in the class so every field above is set before the drawing thread starts using them.
   init {
-    handler.post { initGl() }
+    post { attachSurface() }
   }
 
   private companion object {
     const val TAG = "LwmRenderer"
+    const val NOT_SCHEDULED = Long.MAX_VALUE
     const val HIDDEN_DECODER_TIMEOUT_MS = 30_000L
     const val INTERACTIVE_MS = 450L
     const val REST_AFTER_MS = 20_000L
-    const val BLEND_EPS = 0.004f
+    const val MEDIA_WAIT_MS = 1500L
+    const val SURFACE_WAIT_MS = 2000L
+    const val FIRST_RETRY_MS = 250L
+    const val MAX_RETRY_MS = 15_000L
+    const val FAILURES_BEFORE_RESTART = 3
+    const val FAILURES_BEFORE_TELLING = 4
 
     /** The editor's fake tilt (-1..1) counts as this many degrees for tilt scenes. */
     const val MANUAL_TILT_DEG = 40f
-    const val PREPARE_TIMEOUT_MS = 900.0
-    const val RULE_CHECK_MS = 15_000L
+    val EMPTY = Project(id = "", scenes = emptyList())
   }
 }

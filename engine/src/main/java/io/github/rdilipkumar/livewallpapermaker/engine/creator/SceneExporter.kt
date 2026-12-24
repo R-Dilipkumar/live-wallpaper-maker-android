@@ -4,17 +4,21 @@ import android.content.Context
 import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
+import io.github.rdilipkumar.livewallpapermaker.engine.creator.VideoEncoder.Companion.round16
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.EglCore
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Fbo
 import io.github.rdilipkumar.livewallpapermaker.engine.model.MotionInput
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Project
+import io.github.rdilipkumar.livewallpapermaker.engine.model.Scene
 import io.github.rdilipkumar.livewallpapermaker.engine.model.SceneLogic
 import io.github.rdilipkumar.livewallpapermaker.engine.model.StorageLayout
+import io.github.rdilipkumar.livewallpapermaker.engine.render.InlineLoader
 import io.github.rdilipkumar.livewallpapermaker.engine.render.Painter
 import io.github.rdilipkumar.livewallpapermaker.engine.render.SceneDrawer
 import io.github.rdilipkumar.livewallpapermaker.engine.render.SourceStore
 import io.github.rdilipkumar.livewallpapermaker.engine.render.Target
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Calendar
@@ -52,7 +56,7 @@ object SceneExporter {
   ) {
     val scene = project.scene(sceneId) ?: throw IllegalArgumentException("No such scene")
     val fps = if (options.gif) 15 else 30
-    val width = round16(if (options.gif) minOf(options.width, 480) else options.width)
+    val width = round16((if (options.gif) minOf(options.width, 480) else options.width).toFloat())
     val height = round16(width / options.screenAspect)
     val frames = max(1, (options.seconds * fps).roundToInt())
 
@@ -76,12 +80,13 @@ object SceneExporter {
       fun freshSources(): Pair<SourceStore, SceneDrawer> {
         drawer?.release()
         sources?.releaseAll()
-        val s = SourceStore(context, storage, cbHandler) {}
+        val s = SourceStore(context, storage, cbHandler, InlineLoader) {}
+        sources = s // before anything can fail, so its decoders are always freed
         s.screenW = width
         s.screenH = height
         s.prepare(scene, project)
+        requireAllMedia(s, scene, project)
         val d = SceneDrawer(painter, s)
-        sources = s
         drawer = d
         return s to d
       }
@@ -96,7 +101,9 @@ object SceneExporter {
       /** Draws frame [i] into the current target. */
       fun render(i: Int, s: SourceStore, d: SceneDrawer, target: Target) {
         val t = i.toFloat() / fps
-        for ((key, v) in s.allVideos()) v.advanceTo((t * 1_000_000L * s.speedOf(key)).toLong())
+        for (v in s.allVideos()) {
+          if (!v.source.advanceTo((t * 1_000_000L * v.speed).toLong())) throw IOException("a video stopped playing at %.1f s".format(t))
+        }
         s.refreshTexts(System.currentTimeMillis(), setOf(scene.id))
         painter.use(target)
         d.draw(scene, project, motion(t), width, height)
@@ -113,7 +120,7 @@ object SceneExporter {
           egl.makeCurrent(surface)
           render(i, s, d, Target(null, width, height))
           egl.setPresentationTime(surface, i * 1_000_000_000L / fps)
-          egl.swap(surface)
+          if (!egl.swap(surface)) throw IOException("the video encoder refused a picture")
           enc.drain(false)
           onProgress((i + 1f) / frames * 0.98f)
         }
@@ -192,6 +199,10 @@ object SceneExporter {
     }
   }
 
-  private fun round16(v: Float): Int = max(16, (v / 16f).roundToInt() * 16)
-  private fun round16(v: Int): Int = round16(v.toFloat())
+  /** A clip with a layer missing isn't the wallpaper the user made, so it isn't saved. */
+  private fun requireAllMedia(sources: SourceStore, scene: Scene, project: Project) {
+    val broken = sources.unusable(scene, project)
+    if (broken.isEmpty()) return
+    throw IOException("couldn't read the media of ${broken.joinToString { "\"${it.name}\"" }}")
+  }
 }

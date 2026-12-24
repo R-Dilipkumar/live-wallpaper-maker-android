@@ -6,13 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.rdilipkumar.livewallpapermaker.ui.editor.EditorScreen
+import io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditorScreen
 
 class MainActivity : ComponentActivity() {
   private val vm: MainViewModel by viewModels()
@@ -20,7 +21,8 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    handleIntent(intent)
+    // Android hands the same intent over again after a rotation; the file was already imported then.
+    if (savedInstanceState == null) handleIntent(intent)
     setContent {
       MaterialTheme(colorScheme = LwmColors) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -28,9 +30,9 @@ class MainActivity : ComponentActivity() {
           when (val s = screen) {
             Screen.Home -> HomeScreen(vm)
             is Screen.Editor -> {
-              val photo by vm.photoSession.collectAsStateWithLifecycle()
+              val photo by vm.photos.session.collectAsStateWithLifecycle()
               val editing = photo
-              if (editing != null) io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditorScreen(vm, editing) else EditorScreen(vm)
+              if (editing != null) PhotoEditorScreen(vm.photos, editing, vm.messages, vm::say) else EditorScreen(vm)
             }
           }
         }

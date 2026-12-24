@@ -6,6 +6,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import io.github.rdilipkumar.livewallpapermaker.engine.media.videoTrack
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -23,7 +24,7 @@ object Remuxer {
       } catch (e: Exception) {
         throw IOException("This video can't be read. The file may be damaged or in an unusual format.", e)
       }
-      val track = videoTrack(ex)
+      val track = ex.videoTrack()
       if (track < 0) throw IOException("This video can't be read. The file may be damaged or have no picture.")
       val f = ex.getTrackFormat(track)
       val rot = if (f.containsKey(MediaFormat.KEY_ROTATION)) f.getInteger(MediaFormat.KEY_ROTATION) else 0
@@ -47,7 +48,7 @@ object Remuxer {
     var started = false
     try {
       ex.setDataSource(context, uri, null)
-      val track = videoTrack(ex)
+      val track = ex.videoTrack()
       if (track < 0) throw IOException("This file has no video")
       ex.selectTrack(track)
       val format = ex.getTrackFormat(track)
@@ -81,6 +82,8 @@ object Remuxer {
         ex.advance()
       }
       if (count == 0) throw IOException("No video frames in the chosen range")
+      m.stop() // writes the index; a failure here means the copy can't be played
+      started = false
       return (startMs * 1000 - base) / 1000
     } catch (t: Throwable) {
       out.delete()
@@ -90,12 +93,5 @@ object Remuxer {
       if (started) runCatching { muxer?.stop() }
       runCatching { muxer?.release() }
     }
-  }
-
-  private fun videoTrack(ex: MediaExtractor): Int {
-    for (i in 0 until ex.trackCount) {
-      if (ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) return i
-    }
-    return -1
   }
 }

@@ -56,6 +56,9 @@ android {
   buildFeatures {
     compose = true
   }
+
+  // PC tests run without Android; its logging calls then do nothing instead of failing.
+  testOptions.unitTests.isReturnDefaultValues = true
 }
 
 dependencies {

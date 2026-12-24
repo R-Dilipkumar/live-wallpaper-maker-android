@@ -2,6 +2,7 @@ package io.github.rdilipkumar.livewallpapermaker.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.OptionalModuleApi
 import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
@@ -9,10 +10,13 @@ import com.google.android.gms.common.moduleinstall.ModuleInstallClient
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
 import com.google.android.gms.tasks.Task
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -28,15 +32,28 @@ object CutoutTool {
   /** Makes sure the cut-out model is on the phone, downloading it if needed. */
   suspend fun ensure(context: Context, segmenter: OptionalModuleApi, onStatus: (String, Float) -> Unit) {
     val client = ModuleInstall.getClient(context)
-    val available = runCatching { client.areModulesAvailable(segmenter).await().areModulesAvailable() }.getOrElse {
-      throw CutoutUnavailable("This phone doesn't have Google Play services, which the cut-out tool needs", it)
+    val available = try {
+      client.areModulesAvailable(segmenter).await().areModulesAvailable()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      throw CutoutUnavailable("This phone doesn't have Google Play services, which the cut-out tool needs", e)
     }
     if (available) return
     try {
       waitForInstall(client, segmenter, onStatus)
-    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+    } catch (e: TimeoutCancellationException) {
       throw CutoutUnavailable("The cut-out tool took too long to download", e)
     }
+  }
+
+  /** Runs the tool itself; its own failures become [CutoutUnavailable], so they aren't mixed up with ours. */
+  suspend fun <T> run(block: suspend () -> T): T = try {
+    block()
+  } catch (e: MlKitException) {
+    throw CutoutUnavailable("The cut-out tool failed on this photo", e)
+  } catch (e: ApiException) {
+    throw CutoutUnavailable("The cut-out tool failed on this photo", e)
   }
 
   private suspend fun waitForInstall(client: ModuleInstallClient, segmenter: OptionalModuleApi, onStatus: (String, Float) -> Unit) {
@@ -100,7 +117,7 @@ object CutoutTool {
         val full = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
         if (s < 1f) Bitmap.createScaledBitmap(full, sw, sh, true).also { full.recycle() } else full
       }
-      val result = segmenter.process(InputImage.fromBitmap(small, 0)).await()
+      val result = run { segmenter.process(InputImage.fromBitmap(small, 0)).await() }
       small.recycle()
       return withContext(Dispatchers.Default) {
         result.subjects.mapNotNull { subject ->

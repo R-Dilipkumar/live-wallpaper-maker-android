@@ -232,7 +232,7 @@ fun rememberImageFile(file: File?, key: Any? = null): ImageBitmap? {
   LaunchedEffect(file?.path, key) {
     bmp = withContext(Dispatchers.IO) {
       file?.takeIf { it.exists() }?.let { f ->
-        runCatching { BitmapFactory.decodeFile(f.path)?.asImageBitmap() }.getOrNull()
+        BitmapFactory.decodeFile(f.path)?.asImageBitmap()
       }
     }
   }

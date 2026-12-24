@@ -5,7 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,8 +38,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.ViewCarousel
-import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,7 +56,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,9 +89,7 @@ fun HomeScreen(vm: MainViewModel) {
   val scope = rememberCoroutineScope()
   var confirmDelete by remember { mutableStateOf<ProjectSummary?>(null) }
 
-  LaunchedEffect(Unit) {
-    vm.messages.collect { snackbar.showSnackbar(it, duration = if (it.length > 60) androidx.compose.material3.SnackbarDuration.Long else androidx.compose.material3.SnackbarDuration.Short) }
-  }
+  ShowMessages(vm.messages, snackbar)
 
   val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) vm.importProject(uri)
@@ -104,7 +100,7 @@ fun HomeScreen(vm: MainViewModel) {
       TopAppBar(
         title = { Text("Live Wallpaper Maker", fontWeight = FontWeight.SemiBold) },
         actions = {
-          IconButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "application/x-lwm", "*/*")) }) {
+          IconButton(onClick = { importLauncher.launch(arrayOf(LWM_MIME, "application/zip", "application/octet-stream", "*/*")) }) {
             Icon(Icons.Default.FileOpen, contentDescription = "Import a shared wallpaper")
           }
         },
@@ -143,7 +139,7 @@ fun HomeScreen(vm: MainViewModel) {
         ProjectCard(
           p,
           isActive = p.id == activeId,
-          onOpen = { vm.openProject(p.id) },
+          onOpen = { if (p.problem == null) vm.openProject(p.id) else vm.say("${p.problem}, so it can't be opened. Its photos and videos are kept until you delete it.") },
           onDuplicate = { vm.duplicate(p.id) },
           onDelete = { confirmDelete = p },
           onShare = {
@@ -151,7 +147,7 @@ fun HomeScreen(vm: MainViewModel) {
               val file = vm.exportForShare(p.id) ?: return@launch
               val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
               val send = Intent(Intent.ACTION_SEND).apply {
-                type = "application/zip"
+                type = LWM_MIME
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
               }
@@ -178,6 +174,9 @@ fun HomeScreen(vm: MainViewModel) {
     )
   }
 }
+
+/** Our own type, so Android offers this app for wallpaper files and not for every zip. */
+private const val LWM_MIME = "application/x-lwm"
 
 private fun templateIcon(id: String): ImageVector = when (id) {
   "blank" -> Icons.Default.Add
@@ -257,15 +256,18 @@ private fun ProjectCard(
       Column(Modifier.weight(1f)) {
         Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
-          "${p.scenes} scene${if (p.scenes == 1) "" else "s"} · ${p.layers} layer${if (p.layers == 1) "" else "s"}",
-          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+          p.problem ?: "${p.scenes} scene${if (p.scenes == 1) "" else "s"} · ${p.layers} layer${if (p.layers == 1) "" else "s"}",
+          style = MaterialTheme.typography.bodySmall,
+          color = if (p.problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )
       }
       Box {
         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-          DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menu = false; onDuplicate() })
-          DropdownMenuItem(text = { Text("Share as file") }, onClick = { menu = false; onShare() })
+          if (p.problem == null) {
+            DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menu = false; onDuplicate() })
+            DropdownMenuItem(text = { Text("Share as file") }, onClick = { menu = false; onShare() })
+          }
           DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
         }
       }

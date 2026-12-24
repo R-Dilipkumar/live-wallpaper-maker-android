@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 data class Project(
   val id: String,
   val name: String = "Untitled",
-  val formatVersion: Int = 1,
+  val formatVersion: Int = CURRENT_FORMAT,
   val assets: List<Asset> = emptyList(),
   val scenes: List<Scene> = listOf(Scene(id = "scene-1")),
   val switching: SceneSwitching = SceneSwitching(),
@@ -20,6 +20,11 @@ data class Project(
 ) {
   fun asset(id: String?): Asset? = if (id == null) null else assets.firstOrNull { it.id == id }
   fun scene(id: String): Scene? = scenes.firstOrNull { it.id == id }
+
+  companion object {
+    /** Raise it whenever an older app would misread or lose something, and add the step to [ProjectFormat]. */
+    const val CURRENT_FORMAT = 2
+  }
 }
 
 /** A prepared media file in the shared asset folder (videos are already loop-ready MP4s). */
@@ -264,9 +269,14 @@ data class Motion(
   val preset: MotionPreset = MotionPreset.NONE,
   val presetAmount: Float = 0.5f, // 0..1
   val presetPeriodSec: Float = 8f,
+  /** Turns the other way round (SPIN only). */
+  val presetReverse: Boolean = false,
   val keyframes: List<KeyframeTrack> = emptyList(),
 ) {
-  val isTimeBased: Boolean get() = preset != MotionPreset.NONE || keyframes.any { it.keys.size > 1 }
+  /** Whether anything still moves [timeSec] into the scene ("play once" tracks end at their last key). */
+  fun isMovingAt(timeSec: Float): Boolean =
+    preset != MotionPreset.NONE ||
+      keyframes.any { t -> t.keys.size > 1 && (t.loop != LoopMode.ONCE || timeSec < t.keys.maxOf { it.timeSec }) }
 }
 
 @Serializable
@@ -402,7 +412,7 @@ data class PlaybackSettings(
 )
 
 /**
- * SAVER: at most 24 fps, tilt read less often, pictures loaded at screen size, and animations rest when the
+ * SAVER: at most 24 fps (40 while you tilt or swipe), tilt read less often, pictures loaded at screen size, and animations rest when the
  * phone has been still for a while (any tilt, touch, swipe or unlock wakes them). BALANCED: the fps setting, 60 fps
  * while you tilt or swipe. SMOOTH: 60 fps for everything.
  */

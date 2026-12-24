@@ -10,10 +10,11 @@ import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import io.github.rdilipkumar.livewallpapermaker.engine.model.BlendMode
 import io.github.rdilipkumar.livewallpapermaker.engine.model.LoopStyle
 import io.github.rdilipkumar.livewallpapermaker.engine.model.Pose
+import io.github.rdilipkumar.livewallpapermaker.engine.pixels.saveTo
 import io.github.rdilipkumar.livewallpapermaker.engine.render.Painter
 import io.github.rdilipkumar.livewallpapermaker.engine.render.Target
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.CancellationException
 import kotlin.math.max
 import kotlin.math.min
@@ -112,7 +113,7 @@ object LoopBaker {
         painter.clear(0xFF000000.toInt())
         drawBody()
         egl.setPresentationTime(encSurface, k * step * 1000)
-        egl.swap(encSurface)
+        if (!egl.swap(encSurface)) throw IOException("The video encoder refused a picture")
         enc.drain(false)
         written++
         if (written % 4 == 0) onProgress((written.toFloat() / expected).coerceAtMost(0.99f))
@@ -189,7 +190,7 @@ object LoopBaker {
             if (!first) {
               val bmp = Gl.readPixels(outW, outH)
               val file = File(tempDir, "f${saved.size}.jpg")
-              FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+              bmp.saveTo(file, Bitmap.CompressFormat.JPEG, 92)
               bmp.recycle()
               saved += file
             }
@@ -201,7 +202,7 @@ object LoopBaker {
           val tex = StillTexture().also { still = it }
           for (i in saved.indices.reversed()) {
             checkCancel()
-            val bmp = BitmapFactory.decodeFile(saved[i].path) ?: continue
+            val bmp = BitmapFactory.decodeFile(saved[i].path) ?: throw IOException("A frame for the way back could not be read")
             egl.makeCurrent(encSurface)
             tex.load(bmp)
             bmp.recycle()
@@ -213,11 +214,11 @@ object LoopBaker {
           }
         }
       }
+      if (written == 0) throw IOException("No frames could be read from this file")
       egl.makeCurrent(pbuffer)
       egl.releaseSurface(encSurface)
       enc.finish()
       encoder = null
-      check(enc.framesWritten > 0) { "No frames could be read from this file" }
       onProgress(1f)
       return BakeResult(outW, outH, (lastK + 1) * step / 1000, written)
     } catch (t: Throwable) {
