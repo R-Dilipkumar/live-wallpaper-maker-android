@@ -1,17 +1,20 @@
 package io.github.rdilipkumar.livewallpapermaker.ui
 
+import android.animation.ValueAnimator
 import android.content.Intent
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,7 +36,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Flare
-import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -43,8 +45,8 @@ import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,11 +56,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,18 +73,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.rdilipkumar.livewallpapermaker.data.ProjectSummary
 import io.github.rdilipkumar.livewallpapermaker.data.Template
 import io.github.rdilipkumar.livewallpapermaker.data.Templates
+import io.github.rdilipkumar.livewallpapermaker.engine.effects.EffectLibrary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,38 +138,20 @@ fun HomeScreen(vm: MainViewModel) {
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }) {
-        Card(
-          onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-          enabled = job == null,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        ) {
-          Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Gesture, contentDescription = null, modifier = Modifier.size(36.dp))
-            Column(Modifier.padding(start = 16.dp)) {
-              Text(job?.label ?: "Draw effects on a photo", style = MaterialTheme.typography.titleMedium)
-              Text("Make parts of it flow, wave, burn or float. Draw or paint where it should happen.", style = MaterialTheme.typography.bodySmall)
-            }
+        DrawOnPhoto(busyWith = job?.label) { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+      }
+      item(span = { GridItemSpan(maxLineSpan) }) {
+        Column(Modifier.padding(top = 16.dp)) {
+          Heading("Or start with")
+          LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(Templates.all, key = { it.id }) { t -> TemplateTile(t) { vm.createFromTemplate(t) } }
           }
         }
       }
-      item(span = { GridItemSpan(maxLineSpan) }) {
-        Column {
-          Text("Start from a template", style = MaterialTheme.typography.titleMedium)
-          Spacer(Modifier.height(8.dp))
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(Templates.all, key = { it.id }) { t -> TemplateCard(t) { vm.createFromTemplate(t) } }
-          }
-        }
-      }
-      item(span = { GridItemSpan(maxLineSpan) }) {
-        Text("My wallpapers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-      }
+      item(span = { GridItemSpan(maxLineSpan) }) { Heading("Your wallpapers", Modifier.padding(top = 16.dp)) }
       if (projects.isEmpty()) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-          Text(
-            "Nothing here yet. Pick a template above. Templates with no media (like Snowy night) work straight away.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          Text("The ones you make show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
       items(projects, key = { it.id }) { p ->
@@ -224,28 +223,71 @@ private fun templateColors(id: String): List<Color> = when (id) {
 }
 
 @Composable
-private fun TemplateCard(t: Template, onClick: () -> Unit) {
-  Card(
-    onClick = onClick,
-    modifier = Modifier.width(150.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-  ) {
-    Box(
-      Modifier.fillMaxWidth().height(86.dp).background(Brush.linearGradient(templateColors(t.id))),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(templateIcon(t.id), contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
-      if (t.slots > 0) {
-        Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { Badge(if (t.slots == 1) "1 media" else "${t.slots} media") }
+private fun Heading(text: String, modifier: Modifier = Modifier) =
+  Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+
+private const val FRAMES = 40
+
+/** The main way in: what the effects do, and one button. [busyWith] is the job that has to finish first. */
+@Composable
+private fun DrawOnPhoto(busyWith: String?, onChoose: () -> Unit) {
+  val context = LocalContext.current
+  var strips by remember { mutableStateOf(emptyList<ImageBitmap>()) }
+  var frame by remember { mutableIntStateOf(0) }
+  LaunchedEffect(Unit) {
+    strips = withContext(Dispatchers.IO) {
+      SHOWN.map { context.assets.open("${EffectLibrary.DIR}/thumbs/$it.webp").use(BitmapFactory::decodeStream).asImageBitmap() }
+    }
+    while (ValueAnimator.areAnimatorsEnabled()) {
+      delay(100)
+      frame = (frame + 1) % FRAMES
+    }
+  }
+  Surface(shape = RoundedCornerShape(28.dp), color = Color(0xFF1B1C20), contentColor = Color.White) {
+    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(SHOWN.size) { i ->
+          Canvas(Modifier.weight(1f).aspectRatio(0.8f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A0A0C))) {
+            val strip = strips.getOrNull(i) ?: return@Canvas
+            // The strips are square; the middle of each picture fills the taller tile.
+            val w = (strip.height * size.width / size.height).toInt()
+            drawImage(
+              strip, IntOffset(frame * strip.height + (strip.height - w) / 2, 0), IntSize(w, strip.height),
+              dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.High,
+            )
+          }
+        }
       }
-    }
-    Column(Modifier.padding(10.dp)) {
-      Text(t.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+      Text("Draw on a photo", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
       Text(
-        t.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 3, overflow = TextOverflow.Ellipsis, minLines = 3,
+        "Make water flow, cloth wave or a sword burn.", Modifier.padding(top = 4.dp),
+        style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB4B6C0),
       )
+      Button(
+        onClick = onChoose, enabled = busyWith == null, modifier = Modifier.padding(top = 18.dp).fillMaxWidth().height(50.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = Color.White, contentColor = Color(0xFF111111), disabledContainerColor = Color(0xFF2A2C33), disabledContentColor = Color(0xFFB4B6C0),
+        ),
+      ) { Text(busyWith ?: "Choose a photo", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
+  }
+}
+
+private val SHOWN = listOf("flow", "lightning", "flame", "wave", "petals")
+
+@Composable
+private fun TemplateTile(t: Template, onClick: () -> Unit) {
+  Column(
+    Modifier.width(80.dp).clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = t.description, onClick = onClick).padding(vertical = 4.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(templateColors(t.id))), contentAlignment = Alignment.Center) {
+      Icon(templateIcon(t.id), contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+    }
+    Text(
+      t.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 2, minLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
@@ -260,9 +302,9 @@ private fun ProjectCard(
 ) {
   var menu by remember { mutableStateOf(false) }
   val poster = rememberImageFile(p.poster, p.updatedAt)
-  Card(onClick = onOpen, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+  Column(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = "Open ${p.name}", onClick = onOpen)) {
     Box(
-      Modifier.fillMaxWidth().aspectRatio(0.62f).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+      Modifier.fillMaxWidth().aspectRatio(0.56f).clip(RoundedCornerShape(20.dp))
         .background(Brush.linearGradient(listOf(Color(0xFF242833), Color(0xFF30343F)))),
     ) {
       if (poster != null) {
@@ -270,9 +312,9 @@ private fun ProjectCard(
       } else {
         Icon(Icons.Default.Wallpaper, null, tint = Color.White.copy(alpha = 0.4f), modifier = Modifier.align(Alignment.Center).size(40.dp))
       }
-      if (isActive) Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { Badge("LIVE") }
+      if (isActive) Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { Badge("On now") }
     }
-    Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f)) {
         Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(

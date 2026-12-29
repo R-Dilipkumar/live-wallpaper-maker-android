@@ -1,0 +1,73 @@
+"""python check_studio.py    opens studio.html in headless Edge, saves loops, loads a photo, and makes all-effects.png"""
+import base64, json, subprocess
+from pathlib import Path
+from run import HERE, in_edge
+
+TEST = r"""<script>
+(async () => { const log = [], out = { log }, say = s => log.push(s), wait = ms => new Promise(r => setTimeout(r, ms)), b64 = async b => { const u = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
+  try {
+    while (Object.keys(strips).length + broken.size < EFFECTS.length) await wait(100); say('effects that compile: ' + (EFFECTS.length - broken.size) + ' of ' + EFFECTS.length);
+    out.thumbs = {}; for (const id in strips) out.thumbs[id] = strips[id].toDataURL('image/webp', .82).split(',')[1];
+    const sheet = document.createElement('canvas'); sheet.width = 2100; sheet.height = 1360; const x = sheet.getContext('2d'); x.fillStyle = '#1c2824'; x.fillRect(0, 0, 2100, 1360); x.font = '22px Bahnschrift, sans-serif';
+    EFFECTS.forEach((e, i) => { S.fx = e.id; tryExample(); if (JSON.stringify(S.arrows[0].dials) !== JSON.stringify(e.meta.dials.map(d => d.value))) say('example dials differ: ' + e.id); const w = 720, h = 1560, c = document.createElement('canvas'); c.width = w; c.height = h; let t = .3; if (e.id === 'lightning') { let best = -1; for (let k = 0; k < 24; k++) { const p = E.pixels(S.ph, S.arrows, k / 24, 120, 260); let s = 0; for (let j = 0; j < p.length; j += 4) s += p[j + 2]; if (s > best) { best = s; t = k / 24; } } } c.getContext('2d').putImageData(new ImageData(E.pixels(S.ph, S.arrows, t, w, h), w, h), 0, 0); const X = i % 7 * 300, Y = (i / 7 | 0) * 680; x.drawImage(c, 0, 1560 * .02, 720, 1530, X + 4, Y + 38, 292, 620); x.fillStyle = '#f5f1e3'; x.fillText(e.meta.name, X + 10, Y + 27); });
+    out.sheet = sheet.toDataURL('image/png').split(',')[1];
+    S.fx = 'flame'; tryExample(); const n = S.arrows.length; S.fx = 'wave'; S.arrows.push(...example(meta('wave'), S.ph.h / S.ph.w)); S.arrows.push(...example(meta('swirl'), S.ph.h / S.ph.w)); S.arrows.forEach(a => { if (!a.dials) Object.assign(a, copy(defaults(meta(a.fx)))); });
+    pick(S.arrows[0]); const mark = .77; S.sel.dials[0] = mark; if (S.arrows[1].dials[0] === mark) say('FAULT: dial of one arrow changed another'); S.all = true; keep(); change(a => a.dials[0] = mark); say('change all: ' + S.arrows.filter(a => a.fx === 'flame' && a.dials[0] === mark).length + ' of ' + n + ' flames changed'); undo(); say('undo of that: ' + S.arrows.filter(a => a.fx === 'flame' && a.dials[0] === mark).length + ' still changed (1 is right)');
+    const before = S.arrows.length; pick(S.arrows[0]); del(); say('delete: ' + before + ' to ' + S.arrows.length); undo(); say('undo: ' + S.arrows.length); pick(null); S.all = false;
+    { const L = makeArrow('lightning', [[.2, .3], [.8, 1.3]], { ...copy(defaults(meta('lightning'))), seed: 4 }), W = makeArrow('wave', [[.3, .7], [.7, .9]], { ...copy(defaults(meta('wave'))), seed: 5 }), light = l => { const p = E.pixels(S.ph, l, .3, 180, 390), q = E.pixels(S.ph, l.filter(a => a.fx !== 'lightning'), .3, 180, 390); return p.map((v, i) => Math.abs(v - q[i])); }, far = (a, b) => a.reduce((s, v, i) => s + (Math.abs(v - b[i]) > 25), 0), alone = light([L]); const off = far(alone, light([L, W])); W.shape.over = 1; W.cache = W.subs = null; say('wave on lightning: colour values moved, option off ' + off + ', on ' + far(alone, light([L, W]))); }
+    { const W = makeArrow('wave', [[.2, 1.1], [.8, 1.1]], { ...copy(defaults(meta('wave'))), seed: 5 }), F = makeArrow('flame', [[.5, 1.3], [.5, .9]], { ...copy(defaults(meta('flame'))), seed: 5 }), w = 360, h = 780, P = E.photo(HERO.canvas, null), still = E.pixels(P, [], 0, w, h), rub = { pts: [[.5, 1.0], [.5, 1.2]], size: .06, soft: 0, similar: 0, back: 0, fx: '*' };
+      const moved = (list, t, inside) => { const p = E.pixels(P, list, t, w, h); let m = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const d = Math.hypot((x + .5) / w - .5, Math.max(1.0 - y / w, y / w - 1.2, 0)); if (inside ? d > .05 : d < .075 || d > .12) continue; for (let c = 0; c < 3; c++) m = Math.max(m, Math.abs(p[(y * w + x) * 4 + c] - still[(y * w + x) * 4 + c])); } return m; }, worst = (list, inside) => Math.max(...[.1, .35, .6, .85].map(t => moved(list, t, inside)));
+      const before = worst([W, F], true); E.setErase(P, eraseMaps([rub], S.small)); say(`eraser: change inside the erased strip ${before} before, ${worst([W, F], true)} after; right beside it still ${worst([W, F], false)}`);
+      E.setErase(P, eraseMaps([{ ...rub, fx: 'flame' }], S.small)); say(`only flame erased: flame ${worst([F], true)}, wave ${worst([W], true)}`); E.setErase(P, eraseMaps([rub, { ...rub, size: .08, back: 1 }], S.small)); say('brought back: ' + worst([W, F], true));
+      const t0 = performance.now(); eraseMaps([rub], S.small); say('one eraser map takes ' + Math.round(performance.now() - t0) + ' ms'); P.free(); }
+    { const P = E.photo(HERO.canvas, null), w = 180, h = 390, F = [0, 1, 2].map(i => makeArrow('flame', [[.25 + .25 * i, 1.5], [.25 + .25 * i, 1.0]], { ...copy(defaults(meta('flame'))), seed: 5 + i * 9 })), C = makeArrow('wave', [[.3, .9], [.7, .9]], { ...copy(defaults(meta('wave'))), seed: 3 }), px = t => E.pixels(P, [...F, C], t, w, h), gap = (a, b) => { let m = 0; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i])); return m; }, res = [];
+      for (const [name, m] of [['half', { speed: .5 }], ['4 times', { speed: 4 }], ['pulse', { pulse: 1 }], ['come and go', { fade: 1 }], ['take turns', { turns: 1 }], ['all together', { speed: .5, pulse: 1, fade: .7, turns: 1 }]]) { P.motion = { '*': m }; const a = px(0), seam = gap(a, px(.99999)), normal = gap(a, px(1 / 240)); P.motion = null; res.push(`${name} seam ${seam} (a normal step ${normal}), differs from normal ${gap(px(.3), (P.motion = { '*': m }, px(.3)))}`); }
+      say('motion: ' + res.join('; ')); P.motion = { '*': { speed: 1 }, flame: { speed: 3 } }; F[1].motion = { speed: 2 }; say('closest wins: ' + [F[0], F[1], C].map(a => moved(a, P.motion, 'speed')).join(', ') + ' (3, 2, 1 is right)'); P.free(); }
+    { const keepA = S.arrows, w = 180, h = 390, stroke = { ...AREA_DEFAULT, soft: .2, pts: [[.35, 1.0], [.65, 1.0], [.65, 1.4], [.35, 1.4]], size: .12 }, bare = E.pixels(S.ph, [], 0, w, h), res = [];
+      for (const e of EFFECTS) { if (e.meta.lay === 'outline') continue; const a = Object.assign(makeArrow(e.id, [[.5, 1.3], [.5 + .2 * Math.cos(e.meta.dir * Math.PI / 180), 1.3 + .2 * Math.sin(e.meta.dir * Math.PI / 180)]], { ...copy(defaults(e.meta)), seed: 8 }), { area: { id: 'test-' + e.id, strokes: [stroke] } }); S.arrows = [a]; sync(); let inn = 0, out = 0; for (const t of [.2, .7]) { const p = E.pixels(S.ph, [a], t, w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const m = AREAS.get('test-' + e.id), v = m.data[(Math.floor((y + .5) / w * 480) * m.w + Math.floor((x + .5) / w * 480)) * 2], i = (y * w + x) * 4, q = Math.max(Math.abs(p[i] - bare[i]), Math.abs(p[i + 1] - bare[i + 1]), Math.abs(p[i + 2] - bare[i + 2])); if (v > .012) out = Math.max(out, q); else if (v < -.02 && q > 10) inn++; } } res.push(`${e.id} ${inn}/${out}`); }
+      say('brushed area, places changed inside / biggest change outside: ' + res.join(', ')); S.arrows = keepA; sync(); }
+    { const shaky = [], jig = i => .004 * Math.sin(i * 7.3); for (let i = 0; i <= 40; i++) shaky.push([.3 + jig(i), .4 + .6 * i / 40]); for (let i = 1; i <= 30; i++) shaky.push([.3 + .5 * i / 30, 1.0 + jig(i)]); const t = tidy(shaky), q = smoothStroke(t).pts, near = Math.min(...q.map(p => Math.hypot(p[0] - .3, p[1] - 1.0))), off = Math.max(...q.map(p => Math.min(Math.abs(p[0] - .3) + Math.max(0, p[1] - 1.0), Math.abs(p[1] - 1.0) + Math.max(0, .3 - p[0])))); say(`an L drawn by a shaky hand: ${t.length} points kept, corner missed by ${near.toFixed(4)}, path off by at most ${off.toFixed(4)} of the picture's width`);
+      const ring = []; for (let i = 0; i <= 60; i++) ring.push([.5 + .25 * Math.cos(i / 60 * 5), 1 + .25 * Math.sin(i / 60 * 5)]); const c = smoothStroke(tidy(ring)).pts; say('a curve stays a curve: off by at most ' + Math.max(...c.map(p => Math.abs(Math.hypot(p[0] - .5, p[1] - 1) - .25))).toFixed(4)); }
+    { const c = document.createElement('canvas'); c.width = 1800; c.height = 620; const x = c.getContext('2d'), F = E.photo(FOREST, null), H = S.ph, keepA = S.arrows, tmp = document.createElement('canvas'); tmp.width = 720; tmp.height = 1560; const tx = tmp.getContext('2d'); let n = 0;
+      const show = (ph, list, t = .3) => { S.arrows = list; S.ph = ph; sync(); tx.putImageData(new ImageData(E.pixels(ph, list, t, 720, 1560), 720, 1560), 0, 0); x.drawImage(tmp, 0, 0, 720, 1560, n++ * 300, 0, 286, 620); }, on = (id, raw, more = {}) => Object.assign(makeArrow(id, raw, { ...copy(defaults(meta(id))), seed: 9 }), more), area = (id, pts, size, raw) => on(id, raw, { area: { id: 'w' + n + id, strokes: [{ ...AREA_DEFAULT, pts, size }] } });
+      const ell = [[.2, .45], [.2, 1.15], [.8, 1.15]], spiral = []; for (let i = 0; i <= 80; i++) { const g = i / 80 * 11, q = .06 + .032 * g; spiral.push([.5 + q * Math.cos(g), .95 + q * Math.sin(g)]); }
+      let bolt = on('lightning', tidy(ell)), best = 0, tb = 0; for (let k = 0; k < 24; k++) { const p = E.pixels(H, [bolt], k / 24, 90, 195); let v = 0; for (let i = 2; i < p.length; i += 4) v += p[i]; if (v > best) { best = v; tb = k / 24; } }
+      show(H, [bolt], tb); show(H, [on('ribbon', tidy(spiral))]); show(F, [area('flame', [[.33, 1.45], [.5, 1.35], [.62, 1.5], [.45, 1.6]], .10, [[.48, 1.6], [.48, 1.4]])]); show(H, [area('wave', [[.6, 1.2], [.62, 1.5], [.72, 1.7], [.8, 1.72]], .09, [[.62, 1.35], [.72, 1.6]])]); show(F, [area('petals', [[.2, .3], [.8, .4], [.75, .9], [.25, .8]], .16, [[.3, .4], [.6, .7]])]); show(F, [area('smoke', [[.35, 1.4], [.6, 1.45], [.5, 1.6]], .11, [[.5, 1.6], [.5, 1.35]])]);
+      S.ph = H; S.arrows = keepA; sync(); out.ways = c.toDataURL('image/png').split(',')[1]; F.free(); }
+    outline([[.3, .9], [.7, .9], [.7, 1.8], [.3, 1.8]]); say('own outline used: ' + (S.ph.has === 1 && !!S.loop)); outline(null);
+    const t0 = performance.now(); await $('save').onclick(); say('save: ' + $('note').textContent + ' in ' + Math.round(performance.now() - t0) + ' ms'); if (window.lastSave) { out.mp4 = await b64(lastSave.blob); out.ext = lastSave.ext; }
+    const c = document.createElement('canvas'); c.width = 3000; c.height = 2000; const g = c.getContext('2d'); g.fillStyle = '#486'; g.fillRect(0, 0, 3000, 2000); g.fillStyle = '#fa5'; g.fillRect(900, 700, 900, 900); const f = new File([await new Promise(r => c.toBlob(r, 'image/jpeg'))], 'mine.jpg'), dt = new DataTransfer(); dt.items.add(f); $('file').files = dt.files; await $('file').onchange({ target: $('file') }); say('own photo, landscape: ' + S.src + ' ' + S.ph.w + ' x ' + S.ph.h + ', outline: ' + (S.ph.has ? 'yes' : 'none'));
+    const V = window.VideoEncoder; window.lastSave = null; delete window.VideoEncoder; await $('save').onclick(); say('without the MP4 encoder: ' + $('note').textContent); if (window.lastSave) out.webm = await b64(lastSave.blob); window.VideoEncoder = V;
+    hero(); const px = new Uint8Array(4), cost = list => { const w = 720, h = 1560, n = 12; E.draw(S.ph, list, 0, w, h, false); E.gl.readPixels(0, 0, 1, 1, E.gl.RGBA, E.gl.UNSIGNED_BYTE, px); const t = performance.now(); for (let i = 0; i < n; i++) { E.draw(S.ph, list, i / n, w, h, false); E.gl.readPixels(0, 0, 1, 1, E.gl.RGBA, E.gl.UNSIGNED_BYTE, px); } return ((performance.now() - t) / n).toFixed(1); };
+    say('ms per picture on this PC, 720 x 1560: nothing ' + cost([]) + ', ' + EFFECTS.map(e => e.id + ' ' + cost(ready(e.id))).join(', '));
+    // WCAG 2.3.1: at most three flashes in any second. Counts per pixel how often light rises and falls by a tenth.
+    const flashes = (dials, n) => { const w = 90, h = 195, F = 240, L = c => { c /= 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }, lut = [...Array(256)].map((_, i) => L(i)), l = [...Array(n)].map((_, i) => makeArrow('lightning', [[.15 + .7 * i / Math.max(1, n - 1) * (n > 1), .1], [.5, 1.6]], { ...copy(defaults(meta('lightning'))), dials, seed: 5 + i * 11 })), st = [...Array(w * h)].map(() => ({ lo: 9, hi: -1, up: false, at: [] }));
+      for (let k = 0; k < F * 1.25; k++) { const p = E.pixels(S.ph, l, k % F / F, w, h); for (let i = 0; i < w * h; i++) { const v = .2126 * lut[p[i * 4]] + .7152 * lut[p[i * 4 + 1]] + .0722 * lut[p[i * 4 + 2]], s = st[i]; if (!s.up) { s.lo = Math.min(s.lo, v); if (v > s.lo + .1 && s.lo < .8) { s.up = true; s.hi = v; } } else { s.hi = Math.max(s.hi, v); if (v < s.hi - .1) { s.up = false; s.lo = v; s.at.push(k); } } } }
+      let bad = 0; for (const s of st) if (s.at.some((t, i) => i > 2 && t - s.at[i - 3] < 60)) bad++; return (bad / (w * h) * 100).toFixed(1); };
+    const D = meta('lightning').dials, at = o => D.map(d => o[d.name] ?? d.value); hero();
+    say('lightning, share of the picture with more than 3 flashes a second (25% is the limit): usual ' + flashes(at({}), 1) + '%, all at most ' + flashes(D.map(d => d.max), 1) + '%, three arrows all at most ' + flashes(D.map(d => d.max), 3) + '%');
+    const err = E.gl.getError(); say('graphics errors: ' + err);
+  } catch (e) { say('FAILED: ' + (e.stack || e)); }
+  fetch('/result', { method: 'POST', body: JSON.stringify(out) }); })();
+</script></body>"""
+r = in_edge((HERE / "studio.html").read_text(encoding="utf-8").replace("</body>", TEST), 240)
+(HERE / "sheets").mkdir(exist_ok=True)
+print("\n".join(r["log"]))
+if r.get("sheet"):
+    (HERE / "all-effects.png").write_bytes(base64.b64decode(r["sheet"]))
+thumbs = HERE.parents[1] / "engine" / "src" / "main" / "assets" / "effects" / "thumbs"
+thumbs.mkdir(exist_ok=True)
+from run import APP
+for name, data in r.get("thumbs", {}).items():
+    if name not in APP:
+        continue
+    (thumbs / f"{name}.webp").write_bytes(base64.b64decode(data))
+if r.get("ways"):
+    (HERE / "sheets" / "path-and-brush.png").write_bytes(base64.b64decode(r["ways"]))
+for key in ("mp4", "webm"):
+    if not r.get(key):
+        print(f"no {key} was saved")
+        continue
+    f = HERE / "sheets" / f"saved-loop.{key}"
+    f.write_bytes(base64.b64decode(r[key]))
+    print(key, subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_read_frames,duration", "-of", "csv=p=0", str(f)], capture_output=True, text=True))

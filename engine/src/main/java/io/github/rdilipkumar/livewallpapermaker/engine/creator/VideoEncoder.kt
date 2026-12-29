@@ -20,9 +20,10 @@ internal class NoFullPicture : IOException("The phone's video encoder gave no fu
 
 /**
  * H.264 encoder fed through a Surface, written to an MP4 with no audio.
- * [roughest] caps how coarse the first picture may be saved (H.264's scale: 0 is exact, 51 the coarsest), where the phone allows it.
+ * [roughest] and [roughestLater] cap how coarse the first and the later pictures may be saved (H.264's scale: 0 is exact, 51
+ * the coarsest), where the phone allows it.
  */
-internal class VideoEncoder(private val outFile: File, val width: Int, val height: Int, fps: Int, bitrate: Int, roughest: Int? = null) {
+internal class VideoEncoder(private val outFile: File, val width: Int, val height: Int, fps: Int, bitrate: Int, roughest: Int? = null, roughestLater: Int? = null) {
   private val codec: MediaCodec = createEncoder(width, height)
   val inputSurface: Surface
   private val muxer: MediaMuxer
@@ -44,7 +45,10 @@ internal class VideoEncoder(private val outFile: File, val width: Int, val heigh
       setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, FULL_PICTURE_EVERY_SEC)
       if (roughest != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         codec.codecInfo.getCapabilitiesForType(MIME).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_QpBounds)
-      ) setInteger(MediaFormat.KEY_VIDEO_QP_I_MAX, roughest)
+      ) {
+        setInteger(MediaFormat.KEY_VIDEO_QP_I_MAX, roughest)
+        if (roughestLater != null) setInteger(MediaFormat.KEY_VIDEO_QP_P_MAX, roughestLater)
+      }
     }
     try {
       codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)

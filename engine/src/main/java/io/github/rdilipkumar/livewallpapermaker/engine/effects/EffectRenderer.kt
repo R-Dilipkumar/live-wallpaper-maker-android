@@ -30,7 +30,9 @@ class EffectMaps private constructor(val painted: Map<String, EraserMap>, val li
 }
 
 /** The photo an effect picture is made of, in shares-of-the-short-side units. */
-class EffectPicture(val photo: Bitmap, val outline: OutlineMap?, val maps: EffectMaps = EffectMaps.NONE, val motion: MotionPlan = MotionPlan(emptyMap()))
+class EffectPicture(val photo: Bitmap, val outline: OutlineMap?, val maps: EffectMaps = EffectMaps.NONE, val motion: MotionPlan = MotionPlan(emptyMap())) {
+  fun withPhoto(photo: Bitmap) = EffectPicture(photo, outline, maps, motion)
+}
 
 /**
  * Draws arrows over a photo in four steps: all bends into one map, the photo read once through it, all light into

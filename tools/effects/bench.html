@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><title>Effect bench</title><body style="background:#222;color:#eee;font:14px monospace"><pre id="log"></pre><div id="sheet"></div>
+<script>/*INLINE*/</script>
+<script>
+const ID = FX_ID, log = [], say = s => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+const angle = (x, y, deg, l) => [[x, y], [x + Math.cos(deg * Math.PI / 180) * l, y + Math.sin(deg * Math.PI / 180) * l]];
+async function main() {
+  const fx = EFFECTS.find(e => e.id === ID), errs = [];
+  const E = createEngine(document.createElement('canvas'), EFFECTS, NOISE, (n, m) => errs.push(n + ':\n' + m));
+  const p = E.get(ID); if (errs.length) { say('COMPILE ERRORS\n' + errs.join('\n')); return; } say('compiles: yes' + (p.warp ? ' | bends' : '') + (p.paint ? ' | paints' : ''));
+  const img = new Image(); img.src = PICTURE; await img.decode();
+  const hero = drawHero(), P = E.photo(img, null), Q = E.photo(hero.canvas, hero.sdf), W = 720, H = 1560, asp = H / W;
+  const big = [makeArrow(ID, angle(.42, 1.62, -80, .9), { seed: 11 })];
+  const small = [...Array(10)].map((_, i) => makeArrow(ID, angle(.32 + .12 * (i % 4), .62 + .16 * Math.floor(i / 4) + .05 * (i % 2), i < 5 ? -90 + 12 * (i - 2) : i * 67, .08), { seed: 3 + i * 9.1 }));
+  const curve = [makeArrow(ID, [[.2, 1.55], [.55, 1.45], [.72, 1.15], [.55, .85], [.3, .75]], { seed: 42 })];
+  const ex = example(fx.meta, asp), sty = i => a => ({ ...a, dials: fx.meta.styles[i].dials, colors: fx.meta.styles[i].colors });
+  const sheet = document.createElement('canvas'); sheet.width = 1800; sheet.height = 24 + 780 + 24 + 650; const x = sheet.getContext('2d'); x.fillStyle = '#222'; x.fillRect(0, 0, 1800, 1478); x.font = '16px sans-serif';
+  const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tx = tmp.getContext('2d');
+  const cell = (ph, list, t, X, Y, w, h, name, crop) => { tx.putImageData(new ImageData(E.pixels(ph, list, t, W, H), W, H), 0, 0); const c = crop || [0, 0, W, H]; x.drawImage(tmp, ...c, X, Y, w, h); x.fillStyle = '#fff'; x.fillText(name, X + 6, Y - 7); };
+  const rub = exampleErase(fx.meta, asp), tiny = document.createElement('canvas'); tiny.width = ERASE_SIDE; tiny.height = Math.round(ERASE_SIDE * asp); tiny.getContext('2d').drawImage(hero.canvas, 0, 0, tiny.width, tiny.height); if (rub.length) E.setErase(Q, eraseMaps(rub, { w: tiny.width, h: tiny.height, rgba: tiny.getContext('2d').getImageData(0, 0, tiny.width, tiny.height).data }));
+  cell(Q, ex, .3, 0, 24, 360, 780, 'example on hero'); cell(P, big, .3, 360, 24, 360, 780, 'one arrow 0.9'); cell(P, small, .3, 720, 24, 360, 780, 'ten arrows 0.08 (zoomed 2x)', [180, 400, 360, 780]); cell(P, curve, .3, 1080, 24, 360, 780, 'curved'); cell(Q, curve.map(sty(1)), .6, 1440, 24, 360, 780, 'other style: ' + fx.meta.styles[1].name);
+  for (let i = 0; i < 6; i++) cell(P, big, (i + .5) / 6, i * 300, 828, 300, 650, 't=' + ((i + .5) / 6).toFixed(2));
+  const all = big.concat(small, curve), w = 240, h = 520, diff = (a, b) => { let s = 0, m = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); s += d; if (d > m) m = d; } return [s / a.length * 4 / 3, m]; };
+  const D = fx.meta.dials, mid = D.map(d => d.value), set = (i, v) => mid.map((m, k) => k === i ? v : m), wear = (l, d) => l.map(a => ({ ...a, dials: d })); let bad = 0, worst = 0;
+  const sets = [['usual', mid], ...D.flatMap((d, i) => [[d.name + ' lowest', set(i, d.min)], [d.name + ' highest', set(i, d.max)]]), ...fx.meta.styles.map(s => [s.name, s.dials]), ['all lowest', D.map(d => d.min)], ['all highest', D.map(d => d.max)]];
+  for (const [n, v] of sets) { const l = wear(all, v), m = diff(E.pixels(P, l, 0, w, h), E.pixels(P, l, 1, w, h))[1]; worst = Math.max(worst, m); if (m > 3) { bad++; say(`NOT LOOPING with ${n}: uT=0 against uT=1 differs by ${m} of 255`); } }
+  if (!bad) say(`uT=0 against uT=1, biggest difference ${worst} of 255 over ${sets.length} dial settings ok`);
+  const ds = document.createElement('canvas'); ds.width = 1800; ds.height = 24 + 440 + 440 + 24 + 780; const dx = ds.getContext('2d'); dx.fillStyle = '#222'; dx.fillRect(0, 0, 1800, ds.height); dx.font = '15px sans-serif'; const cw = 1800 / Math.max(D.length, 5);
+  const crop = (l, t) => { tx.putImageData(new ImageData(E.pixels(P, l, t, W, H), W, H), 0, 0); return tmp; };
+  D.forEach((d, i) => { [d.min, d.max].forEach((v, r) => { const ch = 1000, cwid = Math.min(720, ch * cw / 440); dx.drawImage(crop(wear(big, set(i, v)), .3), Math.min(720 - cwid, Math.max(0, 360 - cwid / 2)), 380, cwid, ch, i * cw, 24 + r * 440, cw - 4, 436); }); dx.fillStyle = '#fff'; dx.fillText(`${d.name}: ${d.min} above, ${d.max} below`, i * cw + 4, 17);
+    let s = 0; for (const t of [.12, .45, .77]) s = Math.max(s, diff(E.pixels(P, wear(big, set(i, d.min)), t, w, h), E.pixels(P, wear(big, set(i, d.max)), t, w, h))[0]); say(`dial ${d.name}: average change lowest to highest ${s.toFixed(2)} of 255 ${s < .5 ? 'TOO WEAK?' : 'ok'}`); });
+  fx.meta.styles.forEach((s, i) => { dx.drawImage((tx.putImageData(new ImageData(E.pixels(Q, ex.map(sty(i)), .3, W, H), W, H), 0, 0), tmp), i * 366, 928, 360, 780); dx.fillStyle = '#fff'; dx.fillText('style: ' + s.name, i * 366 + 4, 920); });
+  const N = 120, first = E.pixels(P, all, 0, w, h); let pr = first, sum = 0, mx = 0; for (let k = 1; k < N; k++) { const q = E.pixels(P, all, k / N, w, h), d = diff(q, pr)[0]; sum += d; mx = Math.max(mx, d); pr = q; }
+  const last = diff(pr, first)[0]; say(`steps over ${N} pictures: normal ${(sum / (N - 1)).toFixed(3)}, largest ${mx.toFixed(3)}, last to first ${last.toFixed(3)} ${last <= mx * 1.05 + .02 ? 'ok' : 'JUMP AT THE SEAM'}`);
+  const still = E.pixels(P, [], 0, w, h), lone = [makeArrow(ID, angle(.5, 1.2, -90, .25), { seed: 5 })], reach = (fx.meta.reach || 1.2) * .25 + .02; let leak = 0, who = '';
+  for (const [n, v] of sets) for (const t of [.1, .6]) { const f = E.pixels(P, wear(lone, v), t, w, h); for (let i = 0; i < w * h; i++) { const px = (i % w + .5) / w, py = (Math.floor(i / w) + .5) / w, d = Math.hypot(px - .5, Math.max(.95 - py, py - 1.2, 0)); if (d < reach * .93 || d > reach * 1.05) continue; const e = Math.max(...[0, 1, 2].map(k => Math.abs(f[i * 4 + k] - still[i * 4 + k]))); if (e > leak) { leak = e; who = n; } } }
+  say(`left over at the outer limit: ${leak} of 255 ${leak <= 1 ? 'ok' : 'HARD BORDER RISK, worst with ' + who}`);
+  const err = E.gl.getError(); if (err) say('GL error ' + err);
+  document.getElementById('sheet').append(sheet); return { png: sheet.toDataURL('image/png'), dials: ds.toDataURL('image/png') };
+}
+main().then(r => r || {}, e => { say('FAILED: ' + (e.stack || e)); return {}; }).then(r => { document.title = 'done'; if (location.protocol === 'http:') fetch('/result', { method: 'POST', body: JSON.stringify({ log, ...r }) }); });
+</script>

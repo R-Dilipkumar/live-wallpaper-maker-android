@@ -1,0 +1,21 @@
+name: Suggest an effect
+description: Something you would like to see move
+labels: [effect]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should move, and how?
+      placeholder: "Rain running down a window, slowly, with drops that join"
+    validations:
+      required: true
+  - type: input
+    id: example
+    attributes:
+      label: Link to an example
+      description: A video, GIF or wallpaper that shows it. A link is enough.
+  - type: textarea
+    id: control
+    attributes:
+      label: What would you want to control?
+      placeholder: "How many drops, their size, the direction"

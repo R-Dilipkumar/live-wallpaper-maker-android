@@ -1,0 +1,28 @@
+name: Report a problem
+description: Something doesn't work or looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot or a short screen recording helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen too?
+      placeholder: "1. Open a photo  2. Paint with Cloth wave  3. Save loop"
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: "POCO X7 Pro, Android 16"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      placeholder: "1.4.0"

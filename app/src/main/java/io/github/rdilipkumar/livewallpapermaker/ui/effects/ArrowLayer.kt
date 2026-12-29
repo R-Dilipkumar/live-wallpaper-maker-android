@@ -11,6 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -285,9 +288,10 @@ private fun DrawScope.drawArrows(s: EffectSession, side: Float) {
   val round = { w: Float, e: PathEffect? -> Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = e) }
   val dots = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 6.dp.toPx()))
   s.outline?.loop?.let { drawPath(it.toPath(side, close = true), Paper.copy(alpha = 0.6f), style = round(1.5.dp.toPx(), PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 7.dp.toPx())))) }
-  // What was painted stays faintly visible while it is being changed.
-  val painted = s.chosen?.let { a -> a.area?.strokes ?: s.outline?.strokes?.takeIf { s.infoOf(a).usesOutline } }.orEmpty()
-  for (q in painted) drawPath((if (q.pts.size > 1) q.pts else listOf(q.pts[0], Pt(q.pts[0].x + 0.0005f, q.pts[0].y))).toPath(side), Color.White.copy(alpha = 0.13f), style = round(2 * q.size * side, null))
+  // What was painted stays faintly visible: the chosen area, or all of them while nothing is chosen.
+  val chosen = s.chosen
+  if (chosen != null) drawPainted(chosen.area?.strokes ?: s.outline?.strokes?.takeIf { s.infoOf(chosen).usesOutline }.orEmpty(), side, 0.30f)
+  else if (!s.isTool) for (a in s.arrows) drawPainted(a.area?.strokes.orEmpty(), side, 0.22f)
   s.arrows.forEachIndexed { i, a ->
     val c = s.pathOf(a)
     val line = c.pts.toPath(side)
@@ -319,3 +323,22 @@ private fun DrawScope.drawArrows(s: EffectSession, side: Float) {
     }
   }
 }
+
+/** All strokes of one area as one see-through shape, so places painted twice don't look darker. */
+private fun DrawScope.drawPainted(strokes: List<EraserStroke>, side: Float, alpha: Float) {
+  if (strokes.isEmpty()) return
+  val all = Rect(
+    strokes.minOf { q -> q.pts.minOf { it.x } - q.size } * side, strokes.minOf { q -> q.pts.minOf { it.y } - q.size } * side,
+    strokes.maxOf { q -> q.pts.maxOf { it.x } + q.size } * side, strokes.maxOf { q -> q.pts.maxOf { it.y } + q.size } * side,
+  )
+  drawIntoCanvas { canvas ->
+    canvas.saveLayer(all, Paint().also { it.alpha = alpha })
+    for (q in strokes) {
+      val pts = if (q.pts.size > 1) q.pts else listOf(q.pts[0], Pt(q.pts[0].x + 0.0005f, q.pts[0].y))
+      drawPath(pts.toPath(side), PaintedTint, style = Stroke(2 * q.size * side, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+    canvas.restore()
+  }
+}
+
+private val PaintedTint = Color(0xFFB7A6FF)

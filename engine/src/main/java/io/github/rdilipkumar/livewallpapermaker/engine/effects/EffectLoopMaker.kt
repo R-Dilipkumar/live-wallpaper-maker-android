@@ -9,6 +9,8 @@ import io.github.rdilipkumar.livewallpapermaker.engine.gl.EglCore
 import io.github.rdilipkumar.livewallpapermaker.engine.gl.Gl
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.min
@@ -24,24 +26,37 @@ object EffectLoopMaker {
     assets: AssetManager, effects: List<EffectInfo>, picture: EffectPicture, arrows: List<EffectArrow>, out: File,
     isCancelled: () -> Boolean = { false }, onProgress: (Float) -> Unit = {},
   ): Result {
-    var made: Made? = null
-    for ((i, q) in QUALITIES.withIndex()) {
-      made = VideoEncoder.withWarmUp { makeOnce(assets, effects, picture, arrows, out, q, isCancelled, onProgress) }
-      val jump = made.jumpIn(out)
-      Log.i(TAG, "The seam jumps by %.2f of 255 at quality %d".format(jump, i))
-      if (jump <= INVISIBLE) break
+    var best: Result? = null
+    var smallest = Double.MAX_VALUE
+    val next = File(out.path + ".try")
+    try {
+      for ((i, q) in TRIES.withIndex()) {
+        val calm = if (q.grain == 0) picture else picture.withPhoto(FineGrain.soften(picture.photo, q.grain))
+        val made = VideoEncoder.withWarmUp { makeOnce(assets, effects, calm, arrows, next, q, isCancelled) { onProgress((i + it) / (i + 1)) } }
+        val jump = made.jumpIn(next)
+        Log.i(TAG, "The seam jumps by %.2f of 255 with grain up to %d smoothed, %d KB".format(jump, q.grain, next.length() / 1024))
+        if (jump < smallest) {
+          smallest = jump
+          best = made.result
+          Files.move(next.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        if (jump <= INVISIBLE) break
+      }
+      return checkNotNull(best)
+    } catch (t: Throwable) {
+      out.delete()
+      throw t
+    } finally {
+      next.delete()
     }
-    return checkNotNull(made).result
   }
-
-  /** How the video is saved: how coarse its first picture may be, and how much room it gets. */
-  private class Quality(val roughest: Int, val room: Float)
 
   /** The finished file, with the first and last picture as they were drawn. */
   private class Made(val result: Result, private val first: Bitmap, private val last: Bitmap) {
     /**
-     * How much places that stand still between the last and the first drawn picture change in the saved [file]. Encoders
-     * differ from phone to phone, so the result is measured instead of trusted.
+     * How much places that stand still between the last and the first drawn picture change in the saved [file]. Encoders lose
+     * a photo's fine grain during a loop and get it back at its start, which flickers. They differ from phone to phone, so
+     * the result is measured instead of trusted.
      */
     fun jumpIn(file: File): Double {
       val r = MediaMetadataRetriever()
@@ -76,7 +91,7 @@ object EffectLoopMaker {
   private fun green(c: Int) = c shr 8 and 255
 
   private fun makeOnce(
-    assets: AssetManager, effects: List<EffectInfo>, picture: EffectPicture, arrows: List<EffectArrow>, out: File, quality: Quality,
+    assets: AssetManager, effects: List<EffectInfo>, picture: EffectPicture, arrows: List<EffectArrow>, out: File, q: Try,
     isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
   ): Made {
     val (w, h) = VideoEncoder.pickSize(picture.photo.width, picture.photo.height, MAX_SHORT_SIDE)
@@ -90,7 +105,7 @@ object EffectLoopMaker {
     try {
       var refused: EffectInfo? = null
       val r = EffectRenderer(assets, effects) { refused = it }.also { renderer = it }
-      val enc = VideoEncoder(out, w, h, FPS, (VideoEncoder.bitrateFor(w, h, FPS) * quality.room).toInt(), quality.roughest).also { encoder = it }
+      val enc = VideoEncoder(out, w, h, FPS, (VideoEncoder.bitrateFor(w, h, FPS) * q.room).toInt(), q.roughest, q.roughestLater).also { encoder = it }
       val surface = egl.createWindowSurface(enc.inputSurface)
       egl.makeCurrent(surface)
       var poster: Bitmap? = null
@@ -137,5 +152,9 @@ object EffectLoopMaker {
 
   /** Less than this nobody sees. */
   private const val INVISIBLE = 0.8
-  private val QUALITIES = listOf(Quality(16, 1.2f), Quality(12, 1.7f), Quality(8, 2.4f))
+  /** One way to save the loop: how strong grain is smoothed, how coarse pictures may be, and how much room the file gets. */
+  private class Try(val grain: Int, val roughest: Int, val roughestLater: Int?, val room: Float)
+
+  /** The photo as it is first. Smoothing makes room for keeping the rest exact. */
+  private val TRIES = listOf(Try(0, 12, null, 1.5f), Try(10, 14, 20, 2f), Try(18, 12, 17, 2.5f))
 }
