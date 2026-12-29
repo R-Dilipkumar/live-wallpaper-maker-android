@@ -280,4 +280,17 @@ class BakerDeviceTest {
     painter.release()
     egl.release()
   }
+
+  @Test
+  fun forwardAndBackNeverJumps() {
+    val (file, info) = bake("fps60_7s.mp4", BakeOptions(loop = LoopStyle.PING_PONG, loopWindowMs = 0, trimEndMs = 2000), out = "back.mp4")
+    val step = info.durationMs * 1000 / (info.frames - 1)
+    fun jump(i: Int) = TestFiles.diff(TestFiles.frameAt(file, i % info.frames * step), TestFiles.frameAt(file, (i + 1) % info.frames * step))
+    val usual = (10 until info.frames - 10 step 7).map(::jump).sorted()
+    val biggest = usual[usual.size * 9 / 10] * 1.5 + 0.5
+    val middle = info.frames / 2
+    for (i in listOf(middle - 1, middle, middle + 1, info.frames - 2, info.frames - 1)) {
+      assertTrue("picture $i of ${info.frames} jumps by ${jump(i)}, usually at most $biggest", jump(i) <= biggest)
+    }
+  }
 }

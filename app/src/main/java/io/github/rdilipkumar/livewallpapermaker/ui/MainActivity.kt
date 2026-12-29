@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.rdilipkumar.livewallpapermaker.ui.editor.EditorScreen
+import io.github.rdilipkumar.livewallpapermaker.ui.effects.EffectScreen
 import io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditorScreen
 
 class MainActivity : ComponentActivity() {
@@ -27,7 +28,9 @@ class MainActivity : ComponentActivity() {
       MaterialTheme(colorScheme = LwmColors) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           val screen by vm.screen.collectAsStateWithLifecycle()
-          when (val s = screen) {
+          val effects by vm.effects.session.collectAsStateWithLifecycle()
+          val drawn = effects
+          if (drawn != null) EffectScreen(vm.effects, drawn, vm.jobs, vm.messages, vm::say) else when (val s = screen) {
             Screen.Home -> HomeScreen(vm)
             is Screen.Editor -> {
               val photo by vm.photos.session.collectAsStateWithLifecycle()

@@ -115,7 +115,7 @@ class ProjectRepository(root: File) {
   }
 
   private fun filesOf(a: Asset): List<String> =
-    listOf(a.file, thumbName(a.id)) + listOfNotNull(a.prep?.sourceFile) + (a.edit?.files ?: emptyList())
+    listOf(a.file, thumbName(a.id)) + listOfNotNull(a.prep?.sourceFile) + a.editFiles
 
   private fun liveMasks(p: Project): List<String> = p.scenes.flatMap { s -> s.layers.flatMap { l -> l.live.map { it.maskFile } } }.distinct()
 
@@ -132,7 +132,7 @@ class ProjectRepository(root: File) {
   fun pruneUnusedAssets(project: Project): Project {
     val direct = project.scenes.flatMap { s -> s.layers.flatMap { listOfNotNull(it.assetId, it.text?.fontAsset) } }.toSet()
     // Edited photos keep their untouched original, so they can be edited again.
-    val sources = project.assets.filter { it.id in direct }.mapNotNull { it.edit?.sourceId }
+    val sources = project.assets.filter { it.id in direct }.mapNotNull { it.sourceAssetId }
     val used = direct + sources
     return project.copy(assets = project.assets.filter { it.id in used })
   }
@@ -146,7 +146,7 @@ class ProjectRepository(root: File) {
     val clean = pruneUnusedAssets(p).let { q -> q.copy(assets = q.assets.map(::withoutLocalExtras)) }
     // An original that is gone only means the photo can't be edited again; the picture itself is complete.
     val assets = clean.assets.filter { File(storage.assetsDir, it.file).exists() }
-    val names = liveMasks(clean) + assets.flatMap { listOf(it.file) + (it.edit?.files ?: emptyList()) }
+    val names = liveMasks(clean) + assets.flatMap { listOf(it.file) + it.editFiles }
     ZipOutputStream(out.buffered()).use { zip ->
       zip.add("project.json") { it.write(ProjectJson.encode(clean.copy(assets = assets)).toByteArray()) }
       storage.posterFile(id).takeIf { it.exists() }?.let { zip.addFile("poster.jpg", it) }
@@ -158,6 +158,7 @@ class ProjectRepository(root: File) {
   private fun withoutLocalExtras(a: Asset): Asset = a.copy(
     prep = a.prep?.copy(sourceFile = null),
     edit = a.edit?.takeIf { e -> e.files.all { File(storage.assetsDir, it).exists() } },
+    effects = a.effects?.takeIf { e -> e.outlineFile == null || File(storage.assetsDir, e.outlineFile!!).exists() },
   )
 
   private fun ZipOutputStream.add(name: String, write: (OutputStream) -> Unit) {
@@ -205,13 +206,13 @@ class ProjectRepository(root: File) {
       val now = System.currentTimeMillis()
       // Photo-editor files with odd names are dropped (the picture itself still works, it just can't be re-edited).
       val assets = p.assets.filter { SAFE_NAME.matches(it.file) }.map { a ->
-        if (a.edit != null && a.edit!!.files.any { !SAFE_NAME.matches(it) }) a.copy(edit = null) else a
+        if (a.editFiles.any { !SAFE_NAME.matches(it) }) a.copy(edit = null, effects = null) else a
       }
       // Moving areas with odd file names are dropped (the photo still shows, it just doesn't move there).
       val scenes = p.scenes.map { s -> s.copy(layers = s.layers.map { l -> l.copy(live = l.live.filter { SAFE_NAME.matches(it.maskFile) }) }) }
       val imported = p.copy(id = Ids.new("p"), createdAt = now, updatedAt = now, assets = assets, scenes = scenes)
       storage.assetsDir.mkdirs()
-      for (name in liveMasks(imported) + imported.assets.flatMap { listOf(it.file) + (it.edit?.files ?: emptyList()) }) {
+      for (name in liveMasks(imported) + imported.assets.flatMap { listOf(it.file) + it.editFiles }) {
         val src = File(staging, name)
         val dst = File(storage.assetsDir, name)
         if (src.exists() && !dst.exists()) src.copyTo(dst)

@@ -64,6 +64,16 @@ object LoopBaker {
     cacheDir: File,
     isCancelled: () -> Boolean = { false },
     onProgress: (Float) -> Unit = {},
+  ): BakeResult = VideoEncoder.withWarmUp { bakeOnce(source, isGif, options, out, cacheDir, isCancelled, onProgress) }
+
+  private fun bakeOnce(
+    source: File,
+    isGif: Boolean,
+    options: BakeOptions,
+    out: File,
+    cacheDir: File,
+    isCancelled: () -> Boolean,
+    onProgress: (Float) -> Unit,
   ): BakeResult {
     val cbThread = HandlerThread("lwm-bake-frames").apply { start() }
     val cbHandler = Handler(cbThread.looper)
@@ -132,14 +142,19 @@ object LoopBaker {
       val progressFrom = if (rhythm != null) LOOKING_SHARE else 0f
       fun reader(source: BakeSource) = ClipReader(source, painter, outW, outH, inBetween, snap, rhythm).also { readers += it }
 
+      var later = 0L
+
       /** Draws via [drawBody] and sends the frame to the encoder at grid slot [k]. */
       fun emit(k: Int, drawBody: () -> Unit) {
         egl.makeCurrent(encSurface)
-        painter.use(screen)
-        painter.clear(0xFF000000.toInt())
-        drawBody()
-        egl.setPresentationTime(encSurface, k * step * 1000)
-        if (!egl.swap(encSurface)) throw IOException("The video encoder refused a picture")
+        fun send(nanos: Long) {
+          painter.use(screen)
+          painter.clear(0xFF000000.toInt())
+          drawBody()
+          egl.setPresentationTime(encSurface, nanos)
+          if (!egl.swap(encSurface)) throw IOException("The video encoder refused a picture")
+        }
+        if (written == 0) later = enc.warmUp(step * 1000, ::send) - k * step * 1000 else send(later + k * step * 1000)
         enc.drain(false)
         written++
         if (k % 4 == 0) onProgress((progressFrom + (1f - progressFrom) * k / expected).coerceAtMost(0.99f))

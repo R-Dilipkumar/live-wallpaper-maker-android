@@ -140,7 +140,7 @@ class WallpaperRenderer(
     scheduledForNanos = NOT_SCHEDULED
     onFrame(t)
   }
-  private val stopDecoders = Runnable { withGraphics { it.sources.stopVideos() } }
+  private val stopDecoders = Runnable { withGraphics { if (it.hasWindow) it.sources.parkVideos() else it.sources.stopVideos() } }
   private val wake = Runnable { requestFrame() }
   private val recover = Runnable { recoverGraphics() }
   private val minuteTick = Runnable {
@@ -339,7 +339,7 @@ class WallpaperRenderer(
 
   private fun createGraphics() {
     if (graphics != null) return
-    graphics = Graphics { SourceStore(appContext, storage, handler, loader) { requestFrame() } }
+    graphics = Graphics { SourceStore(appContext, storage, handler, loader) { if (visible) requestFrame() else withGraphics { it.sources.finishParking() } } }
     loadedScenes = emptyList()
     if (!visible) graphics?.sources?.stopVideos()
   }

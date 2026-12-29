@@ -203,6 +203,14 @@ internal class SourceStore(
     videos.values.forEach { it.source.stop() }
   }
 
+  /** Hidden for a while: see [VideoSource.park]. */
+  fun parkVideos() {
+    videosStopped = true
+    videos.values.forEach { it.source.park() }
+  }
+
+  fun finishParking() = videos.values.forEach { it.source.finishParking() }
+
   fun startVideos() {
     videosStopped = false
     videos.values.forEach { it.source.restart() }

@@ -449,7 +449,7 @@ private fun EditorTabs(
       }
       when (ui.tab) {
         EditorTab.LAYERS -> LayersPanel(
-          editor, vm.photos, vm.repo.storage, project, scene, layerId, pickers.media, pickers.depthPhoto,
+          editor, vm.photos, { vm.effects.reopen(project, it) }, vm.repo.storage, project, scene, layerId, pickers.media, pickers.depthPhoto,
           onEdit = { ui.tab = EditorTab.EDIT }, onFilters = { ui.tab = EditorTab.EFFECTS }, onLife = onLife,
         )
         EditorTab.EDIT -> EditPanel(editor, vm.media, vm.photos, project, layer, pickers.media, pickers.font, all)

@@ -1,0 +1,1350 @@
+[
+ {
+  "id": "flow",
+  "name": "Stream",
+  "kind": "field",
+  "moves": 1,
+  "radius": 0.5,
+  "example": [
+   [
+    [
+     0.04,
+     0.17
+    ],
+    [
+     0.45,
+     0.155
+    ],
+    [
+     0.95,
+     0.175
+    ]
+   ],
+   [
+    [
+     0.04,
+     0.255
+    ],
+    [
+     0.5,
+     0.25
+    ],
+    [
+     0.95,
+     0.265
+    ]
+   ],
+   [
+    [
+     0.95,
+     0.72
+    ],
+    [
+     0.55,
+     0.735
+    ],
+    [
+     0.05,
+     0.72
+    ]
+   ]
+  ],
+  "dials": [
+   {
+    "name": "Distance",
+    "min": 0.1,
+    "max": 0.8,
+    "value": 0.42,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Speed",
+    "min": 1,
+    "max": 4,
+    "value": 1,
+    "step": 1,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Streaks of light",
+    "min": 0,
+    "max": 1,
+    "value": 0.22,
+    "main": 1
+   },
+   {
+    "name": "Turbulence",
+    "min": 0,
+    "max": 1,
+    "value": 0.4,
+    "in": "Move"
+   },
+   {
+    "name": "Stretch",
+    "min": 0,
+    "max": 1,
+    "value": 0.35
+   },
+   {
+    "name": "Tint",
+    "min": 0,
+    "max": 1,
+    "value": 0
+   }
+  ],
+  "colors": [
+   "#fff4dc",
+   "#bfe4ff",
+   "#4a6a9a"
+  ],
+  "styles": [
+   {
+    "name": "Natural",
+    "dials": [
+     0.42,
+     1,
+     0.22,
+     0.4,
+     0.35,
+     0
+    ],
+    "colors": [
+     "#fff4dc",
+     "#bfe4ff",
+     "#4a6a9a"
+    ]
+   },
+   {
+    "name": "Rush",
+    "dials": [
+     0.3,
+     4,
+     0,
+     0.5,
+     0.35,
+     0
+    ],
+    "colors": [
+     "#fff4dc",
+     "#bfe4ff",
+     "#4a6a9a"
+    ]
+   },
+   {
+    "name": "Waterfall",
+    "dials": [
+     0.65,
+     3,
+     0.75,
+     0.5,
+     0.8,
+     0.15
+    ],
+    "colors": [
+     "#ffffff",
+     "#a8dcff",
+     "#2f6f9e"
+    ]
+   },
+   {
+    "name": "Clouds",
+    "dials": [
+     0.35,
+     1,
+     0.05,
+     0.15,
+     0.1,
+     0
+    ],
+    "colors": [
+     "#fff0dc",
+     "#e6ecf7",
+     "#8a93b8"
+    ]
+   },
+   {
+    "name": "Enchanted",
+    "dials": [
+     0.5,
+     2,
+     0.9,
+     0.9,
+     0.5,
+     0.7
+    ],
+    "colors": [
+     "#fff0ff",
+     "#c79bff",
+     "#4b2fa8"
+    ]
+   }
+  ],
+  "palettes": [
+   [
+    "#fff4dc",
+    "#bfe4ff",
+    "#4a6a9a"
+   ],
+   [
+    "#ffffff",
+    "#a8dcff",
+    "#2f6f9e"
+   ],
+   [
+    "#fff0dc",
+    "#ffc9a0",
+    "#8a4a6a"
+   ],
+   [
+    "#fff0ff",
+    "#c79bff",
+    "#4b2fa8"
+   ],
+   [
+    "#f2ffd8",
+    "#9fe6b4",
+    "#1f6a5a"
+   ]
+  ],
+  "lay": "lanes",
+  "fill": 4,
+  "dir": 0,
+  "bends": false,
+  "paints": true,
+  "shape": {
+   "mode": "along",
+   "n": 1,
+   "side": 0.5,
+   "fan": 0.2,
+   "fat": 1,
+   "size": 1,
+   "angle": -90,
+   "vary": 0.4,
+   "start": 0,
+   "gain": 1,
+   "tone": 0,
+   "behind": 0,
+   "over": 0
+  }
+ },
+ {
+  "id": "lightning",
+  "name": "Lightning",
+  "example": [
+   [
+    [
+     0.62,
+     0.04
+    ],
+    [
+     0.5,
+     0.3
+    ],
+    [
+     0.42,
+     0.62
+    ]
+   ]
+  ],
+  "dials": [
+   {
+    "name": "Thickness",
+    "min": 0.4,
+    "max": 2.6,
+    "value": 1,
+    "main": 1
+   },
+   {
+    "name": "Branches",
+    "min": 0,
+    "max": 8,
+    "value": 5,
+    "step": 1,
+    "main": 1
+   },
+   {
+    "name": "Speed",
+    "min": 1,
+    "max": 3,
+    "value": 2,
+    "step": 1,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Jaggedness",
+    "min": 0.15,
+    "max": 2,
+    "value": 1
+   },
+   {
+    "name": "How often",
+    "min": 0,
+    "max": 5,
+    "value": 2,
+    "step": 1,
+    "in": "Move",
+    "main": 1,
+    "labels": [
+     "Always there",
+     "Once",
+     "Twice",
+     "3 times",
+     "4 times",
+     "5 times"
+    ]
+   },
+   {
+    "name": "Flash",
+    "min": 0,
+    "max": 2,
+    "value": 1
+   },
+   {
+    "name": "Glow",
+    "min": 0,
+    "max": 2,
+    "value": 1
+   }
+  ],
+  "colors": [
+   "#f6f9ff",
+   "#7fa8ff",
+   "#3a5cff"
+  ],
+  "palettes": [
+   [
+    "#f6f9ff",
+    "#7fa8ff",
+    "#3a5cff"
+   ],
+   [
+    "#fff0ff",
+    "#c56bff",
+    "#7a2bff"
+   ],
+   [
+    "#fff4e2",
+    "#ff6a3c",
+    "#d8142e"
+   ],
+   [
+    "#f0fffb",
+    "#4dffd0",
+    "#12a7b8"
+   ],
+   [
+    "#fffbe6",
+    "#ffd35a",
+    "#ff8a1e"
+   ]
+  ],
+  "styles": [
+   {
+    "name": "Storm",
+    "dials": [
+     1,
+     5,
+     2,
+     1,
+     2,
+     1,
+     1
+    ],
+    "colors": [
+     "#f6f9ff",
+     "#7fa8ff",
+     "#3a5cff"
+    ]
+   },
+   {
+    "name": "Steady",
+    "dials": [
+     1.1,
+     3,
+     1,
+     0.8,
+     0,
+     1,
+     1.3
+    ],
+    "colors": [
+     "#f6f9ff",
+     "#7fa8ff",
+     "#3a5cff"
+    ]
+   },
+   {
+    "name": "Plasma",
+    "dials": [
+     0.6,
+     8,
+     3,
+     1.5,
+     4,
+     0.7,
+     1.5
+    ],
+    "colors": [
+     "#fff0ff",
+     "#c56bff",
+     "#7a2bff"
+    ]
+   },
+   {
+    "name": "Wrath",
+    "dials": [
+     1.9,
+     4,
+     1,
+     0.75,
+     1,
+     1.6,
+     1.3
+    ],
+    "colors": [
+     "#fff4e2",
+     "#ff6a3c",
+     "#d8142e"
+    ]
+   },
+   {
+    "name": "Static",
+    "dials": [
+     0.45,
+     6,
+     3,
+     0.6,
+     5,
+     0.3,
+     0.5
+    ],
+    "colors": [
+     "#f0fffb",
+     "#4dffd0",
+     "#12a7b8"
+    ]
+   }
+  ],
+  "lay": "lanes",
+  "fill": 3,
+  "dir": 90,
+  "perLoop": 1,
+  "bends": false,
+  "paints": true,
+  "shape": {
+   "mode": "along",
+   "n": 1,
+   "side": 0.5,
+   "fan": 0.2,
+   "fat": 1,
+   "size": 1,
+   "angle": -90,
+   "vary": 0.4,
+   "start": 0,
+   "gain": 1,
+   "tone": 0,
+   "behind": 0,
+   "over": 0
+  }
+ },
+ {
+  "id": "flame",
+  "name": "Flame",
+  "example": [
+   [
+    [
+     0.345,
+     0.7
+    ],
+    [
+     0.262,
+     0.872
+    ]
+   ],
+   [
+    [
+     0.06,
+     0.93
+    ],
+    [
+     0.05,
+     0.8
+    ]
+   ],
+   [
+    [
+     0.84,
+     0.9
+    ],
+    [
+     0.82,
+     0.76
+    ],
+    [
+     0.87,
+     0.62
+    ]
+   ],
+   [
+    [
+     0.95,
+     0.93
+    ],
+    [
+     0.94,
+     0.84
+    ]
+   ]
+  ],
+  "dials": [
+   {
+    "name": "Height",
+    "min": 0.5,
+    "max": 1.3,
+    "value": 1
+   },
+   {
+    "name": "Thickness",
+    "min": 0.4,
+    "max": 2,
+    "value": 1
+   },
+   {
+    "name": "Wildness",
+    "min": 0,
+    "max": 1,
+    "value": 0.5,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Flame tongues",
+    "min": 1,
+    "max": 6,
+    "value": 3,
+    "step": 1
+   },
+   {
+    "name": "Sharpness",
+    "min": 0,
+    "max": 1,
+    "value": 0.65
+   },
+   {
+    "name": "Glow",
+    "min": 0,
+    "max": 1,
+    "value": 0.6,
+    "main": 1
+   },
+   {
+    "name": "Speed",
+    "min": 1,
+    "max": 3,
+    "value": 1,
+    "step": 1,
+    "in": "Move",
+    "main": 1
+   }
+  ],
+  "colors": [
+   "#fff3ae",
+   "#ffa62b",
+   "#dc2a06"
+  ],
+  "palettes": [
+   [
+    "#fff3ae",
+    "#ffa62b",
+    "#dc2a06"
+   ],
+   [
+    "#eafcff",
+    "#35a6ff",
+    "#1b3cff"
+   ],
+   [
+    "#f4ffd6",
+    "#45ee62",
+    "#06804a"
+   ],
+   [
+    "#ffe9ff",
+    "#b45cff",
+    "#5a1ad6"
+   ],
+   [
+    "#fff8dc",
+    "#ffbe4a",
+    "#e8600c"
+   ]
+  ],
+  "styles": [
+   {
+    "name": "Candle",
+    "dials": [
+     0.95,
+     0.8,
+     0.06,
+     1,
+     0.4,
+     0.6,
+     1
+    ],
+    "colors": [
+     "#fff8dc",
+     "#ffbe4a",
+     "#e8600c"
+    ]
+   },
+   {
+    "name": "Bonfire",
+    "dials": [
+     1.1,
+     1.6,
+     0.55,
+     5,
+     0.7,
+     0.85,
+     1
+    ],
+    "colors": [
+     "#fff3ae",
+     "#ffa62b",
+     "#dc2a06"
+    ]
+   },
+   {
+    "name": "Magic",
+    "dials": [
+     1.1,
+     1.1,
+     0.75,
+     4,
+     0.35,
+     1,
+     1
+    ],
+    "colors": [
+     "#f3e6ff",
+     "#a65bff",
+     "#2b3dff"
+    ]
+   },
+   {
+    "name": "Torch in wind",
+    "dials": [
+     1.25,
+     0.85,
+     1,
+     3,
+     0.95,
+     0.6,
+     2
+    ],
+    "colors": [
+     "#ffedb0",
+     "#ff7a1c",
+     "#b81a04"
+    ]
+   }
+  ],
+  "exampleShape": [
+   {
+    "mode": "row",
+    "n": 7,
+    "angle": -80,
+    "size": 0.8,
+    "vary": 0.5
+   }
+  ],
+  "lay": "lanes",
+  "fill": 10,
+  "dir": -90,
+  "bends": true,
+  "paints": true,
+  "shape": {
+   "mode": "along",
+   "n": 1,
+   "side": 0.5,
+   "fan": 0.2,
+   "fat": 1,
+   "size": 1,
+   "angle": -90,
+   "vary": 0.4,
+   "start": 0,
+   "gain": 1,
+   "tone": 0,
+   "behind": 0,
+   "over": 0
+  }
+ },
+ {
+  "id": "wave",
+  "name": "Cloth wave",
+  "kind": "field",
+  "moves": 1,
+  "radius": 0.42,
+  "example": [
+   [
+    [
+     0.585,
+     0.6
+    ],
+    [
+     0.615,
+     0.71
+    ],
+    [
+     0.63,
+     0.825
+    ]
+   ],
+   [
+    [
+     0.63,
+     0.6
+    ],
+    [
+     0.675,
+     0.7
+    ],
+    [
+     0.72,
+     0.8
+    ]
+   ],
+   [
+    [
+     0.655,
+     0.635
+    ],
+    [
+     0.72,
+     0.71
+    ],
+    [
+     0.775,
+     0.79
+    ]
+   ],
+   [
+    [
+     0.58,
+     0.485
+    ],
+    [
+     0.65,
+     0.487
+    ],
+    [
+     0.725,
+     0.495
+    ]
+   ]
+  ],
+  "dials": [
+   {
+    "name": "Fold size",
+    "min": 0,
+    "max": 1,
+    "value": 0.35,
+    "main": 1
+   },
+   {
+    "name": "Fold height",
+    "min": 0,
+    "max": 1,
+    "value": 0.55,
+    "main": 1
+   },
+   {
+    "name": "Light and shade",
+    "min": 0,
+    "max": 1,
+    "value": 0.5,
+    "main": 1
+   },
+   {
+    "name": "Speed",
+    "min": 1,
+    "max": 6,
+    "value": 2,
+    "step": 1,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Side to side",
+    "min": 0,
+    "max": 1,
+    "value": 0.6,
+    "in": "Move"
+   },
+   {
+    "name": "Small wrinkles",
+    "min": 0,
+    "max": 1,
+    "value": 0.4
+   },
+   {
+    "name": "Uneven wind",
+    "min": 0,
+    "max": 1,
+    "value": 0.5,
+    "in": "Move"
+   }
+  ],
+  "colors": [
+   "#fff4dc",
+   "#ffe9d2",
+   "#120a24"
+  ],
+  "palettes": [
+   [
+    "#fff4dc",
+    "#ffe9d2",
+    "#120a24"
+   ],
+   [
+    "#e8f6ff",
+    "#a9d4ff",
+    "#071a3a"
+   ],
+   [
+    "#fff0b8",
+    "#ffb458",
+    "#3a0f08"
+   ],
+   [
+    "#ffe3fb",
+    "#d59bff",
+    "#1f0a3d"
+   ]
+  ],
+  "styles": [
+   {
+    "name": "Dress in breeze",
+    "dials": [
+     0.35,
+     0.55,
+     0.5,
+     2,
+     0.6,
+     0.4,
+     0.5
+    ],
+    "colors": [
+     "#fff4dc",
+     "#ffe9d2",
+     "#120a24"
+    ]
+   },
+   {
+    "name": "Flag",
+    "dials": [
+     0.55,
+     0.9,
+     0.65,
+     4,
+     0.85,
+     0.55,
+     0.3
+    ],
+    "colors": [
+     "#fff4dc",
+     "#ffe9d2",
+     "#120a24"
+    ]
+   },
+   {
+    "name": "Silk",
+    "dials": [
+     0.75,
+     0.6,
+     0.8,
+     1,
+     0.35,
+     0.15,
+     0.6
+    ],
+    "colors": [
+     "#fff0f6",
+     "#ffd2dc",
+     "#260a2c"
+    ]
+   },
+   {
+    "name": "Hair",
+    "dials": [
+     0.2,
+     0.45,
+     0.2,
+     3,
+     1,
+     0.6,
+     0.7
+    ],
+    "colors": [
+     "#fff0b8",
+     "#ffb458",
+     "#3a0f08"
+    ]
+   }
+  ],
+  "exampleErase": [
+   {
+    "pts": [
+     [
+      0.47,
+      0.55
+     ],
+     [
+      0.48,
+      0.68
+     ]
+    ],
+    "size": 0.075,
+    "soft": 0.6
+   },
+   {
+    "pts": [
+     [
+      0.43,
+      0.85
+     ],
+     [
+      0.44,
+      0.74
+     ]
+    ],
+    "size": 0.075,
+    "soft": 0.6
+   },
+   {
+    "pts": [
+     [
+      0.54,
+      0.85
+     ],
+     [
+      0.52,
+      0.74
+     ]
+    ],
+    "size": 0.075,
+    "soft": 0.6
+   },
+   {
+    "pts": [
+     [
+      0.5,
+      0.52
+     ],
+     [
+      0.49,
+      0.5
+     ]
+    ],
+    "size": 0.075,
+    "soft": 0.6
+   }
+  ],
+  "lay": "lanes",
+  "fill": 4,
+  "dir": 80,
+  "way": "brush",
+  "bends": true,
+  "paints": true,
+  "shape": {
+   "mode": "along",
+   "n": 1,
+   "side": 0.5,
+   "fan": 0.2,
+   "fat": 1,
+   "size": 1,
+   "angle": -90,
+   "vary": 0.4,
+   "start": 0,
+   "gain": 1,
+   "tone": 0,
+   "behind": 0,
+   "over": 0
+  }
+ },
+ {
+  "id": "hover",
+  "name": "Float",
+  "moves": 1,
+  "nofat": 1,
+  "reach": 9,
+  "needs": "outline",
+  "shape": {
+   "mode": "along",
+   "n": 1,
+   "side": 0.5,
+   "fan": 0.2,
+   "fat": 1,
+   "size": 1,
+   "angle": -90,
+   "vary": 0.4,
+   "start": 0,
+   "gain": 1,
+   "tone": 0,
+   "behind": 0,
+   "over": 1
+  },
+  "example": [
+   [
+    [
+     0.5,
+     0.86
+    ],
+    [
+     0.5,
+     0.44
+    ]
+   ]
+  ],
+  "dials": [
+   {
+    "name": "How far",
+    "min": 0,
+    "max": 1,
+    "value": 0.5,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Speed",
+    "min": 1,
+    "max": 4,
+    "value": 1,
+    "step": 1,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Motion",
+    "min": 0,
+    "max": 2,
+    "value": 0,
+    "step": 1,
+    "labels": [
+     "Up and down",
+     "Breathe",
+     "Sway"
+    ],
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Depth",
+    "min": 0,
+    "max": 1,
+    "value": 0.5
+   },
+   {
+    "name": "Soft surroundings",
+    "min": 0,
+    "max": 1,
+    "value": 0.5
+   }
+  ],
+  "colors": [
+   "#ffffff",
+   "#ffffff",
+   "#ffffff"
+  ],
+  "palettes": [
+   [
+    "#ffffff",
+    "#ffffff",
+    "#ffffff"
+   ],
+   [
+    "#ffffff",
+    "#ffffff",
+    "#ffffff"
+   ],
+   [
+    "#ffffff",
+    "#ffffff",
+    "#ffffff"
+   ]
+  ],
+  "styles": [
+   {
+    "name": "Floating",
+    "dials": [
+     0.5,
+     1,
+     0,
+     0.5,
+     0.5
+    ],
+    "colors": [
+     "#ffffff",
+     "#ffffff",
+     "#ffffff"
+    ]
+   },
+   {
+    "name": "Breathing",
+    "dials": [
+     0.4,
+     1,
+     1,
+     0,
+     0.4
+    ],
+    "colors": [
+     "#ffffff",
+     "#ffffff",
+     "#ffffff"
+    ]
+   },
+   {
+    "name": "Swaying",
+    "dials": [
+     0.45,
+     1,
+     2,
+     0.2,
+     0.5
+    ],
+    "colors": [
+     "#ffffff",
+     "#ffffff",
+     "#ffffff"
+    ]
+   },
+   {
+    "name": "Deep parallax",
+    "dials": [
+     0.8,
+     1,
+     0,
+     1,
+     0.6
+    ],
+    "colors": [
+     "#ffffff",
+     "#ffffff",
+     "#ffffff"
+    ]
+   }
+  ],
+  "lay": "outline",
+  "fill": 0,
+  "dir": -90,
+  "way": "brush",
+  "bends": true,
+  "paints": false
+ },
+ {
+  "id": "petals",
+  "name": "Petals",
+  "reach": 1.3,
+  "example": [
+   [
+    [
+     0.02,
+     0.2
+    ],
+    [
+     0.45,
+     0.42
+    ],
+    [
+     0.98,
+     0.72
+    ]
+   ]
+  ],
+  "shape": {
+   "mode": "along",
+   "n": 1,
+   "side": 0.5,
+   "fan": 0.2,
+   "fat": 1.5,
+   "size": 1,
+   "angle": -90,
+   "vary": 0.4,
+   "start": 0,
+   "gain": 1,
+   "tone": 0,
+   "behind": 0,
+   "over": 0
+  },
+  "dials": [
+   {
+    "name": "How many",
+    "min": 0,
+    "max": 1,
+    "value": 0.5,
+    "main": 1
+   },
+   {
+    "name": "Petal size",
+    "min": 0,
+    "max": 1,
+    "value": 0.4,
+    "main": 1
+   },
+   {
+    "name": "Kind",
+    "min": 0,
+    "max": 3,
+    "value": 0,
+    "step": 1,
+    "labels": [
+     "Petals",
+     "Leaves",
+     "Snow",
+     "Fireflies"
+    ],
+    "main": 1
+   },
+   {
+    "name": "Speed",
+    "min": 1,
+    "max": 3,
+    "value": 1,
+    "step": 1,
+    "in": "Move",
+    "main": 1
+   },
+   {
+    "name": "Flutter",
+    "min": 0,
+    "max": 1,
+    "value": 0.6,
+    "in": "Move"
+   },
+   {
+    "name": "Tumble",
+    "min": 0,
+    "max": 1,
+    "value": 0.6,
+    "in": "Move"
+   },
+   {
+    "name": "Near and far",
+    "min": 0,
+    "max": 1,
+    "value": 0.6
+   }
+  ],
+  "colors": [
+   "#ffffff",
+   "#ffc2d6",
+   "#e0688f"
+  ],
+  "palettes": [
+   [
+    "#ffffff",
+    "#ffc2d6",
+    "#e0688f"
+   ],
+   [
+    "#fff0b0",
+    "#ff9a3a",
+    "#a8380f"
+   ],
+   [
+    "#ffffff",
+    "#e8f2ff",
+    "#a8c4ea"
+   ],
+   [
+    "#fbffd0",
+    "#d8ff5a",
+    "#4f9a1a"
+   ],
+   [
+    "#ffffff",
+    "#d9c2ff",
+    "#7a56d8"
+   ]
+  ],
+  "styles": [
+   {
+    "name": "Cherry blossom",
+    "dials": [
+     0.5,
+     0.4,
+     0,
+     1,
+     0.6,
+     0.6,
+     0.6
+    ],
+    "colors": [
+     "#ffffff",
+     "#ffc2d6",
+     "#e0688f"
+    ]
+   },
+   {
+    "name": "Autumn leaves",
+    "dials": [
+     0.4,
+     0.55,
+     1,
+     1,
+     0.8,
+     1,
+     0.6
+    ],
+    "colors": [
+     "#fff0b0",
+     "#ff9a3a",
+     "#a8380f"
+    ]
+   },
+   {
+    "name": "Snowfall",
+    "dials": [
+     0.9,
+     0.15,
+     2,
+     1,
+     0.35,
+     0,
+     1
+    ],
+    "colors": [
+     "#ffffff",
+     "#e8f2ff",
+     "#a8c4ea"
+    ]
+   },
+   {
+    "name": "Fireflies",
+    "dials": [
+     0.55,
+     0.35,
+     3,
+     1,
+     1,
+     0,
+     0.7
+    ],
+    "colors": [
+     "#fbffd0",
+     "#d8ff5a",
+     "#4f9a1a"
+    ]
+   }
+  ],
+  "lay": "cover",
+  "fill": 1.9,
+  "dir": 40,
+  "bends": false,
+  "paints": true
+ }
+]

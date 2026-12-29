@@ -22,6 +22,7 @@ import io.github.rdilipkumar.livewallpapermaker.ui.editor.MediaActions
 import io.github.rdilipkumar.livewallpapermaker.ui.editor.PickKind
 import io.github.rdilipkumar.livewallpapermaker.ui.editor.PickRequest
 import io.github.rdilipkumar.livewallpapermaker.ui.editor.ProjectEditor
+import io.github.rdilipkumar.livewallpapermaker.ui.effects.EffectDrawing
 import io.github.rdilipkumar.livewallpapermaker.ui.photo.PhotoEditing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   })
   val media = MediaActions(viewModelScope, editor, jobs, MediaImporter(app, repo), DepthPhotoMaker(app, repo), repo.storage, ::say)
   val photos = PhotoEditing(viewModelScope, editor, jobs, repo.storage, app.cacheDir, ::say)
+  val effects = EffectDrawing(app, repo, jobs, ::say, { editor.project.value }) { p ->
+    refresh()
+    open(p)
+  }
   private val gallery = GalleryExporter(app, repo.storage)
   private var saveJob: Job? = null
 

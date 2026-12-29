@@ -2,6 +2,7 @@ package io.github.rdilipkumar.livewallpapermaker.ui
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Flare
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -95,6 +97,9 @@ fun HomeScreen(vm: MainViewModel) {
     if (uri != null) vm.importProject(uri)
   }
 
+  val job by vm.jobs.status.collectAsStateWithLifecycle()
+  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.effects.open(uri) }
+
   Scaffold(
     topBar = {
       TopAppBar(
@@ -115,6 +120,21 @@ fun HomeScreen(vm: MainViewModel) {
       horizontalArrangement = Arrangement.spacedBy(12.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+      item(span = { GridItemSpan(maxLineSpan) }) {
+        Card(
+          onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+          enabled = job == null,
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        ) {
+          Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Gesture, contentDescription = null, modifier = Modifier.size(36.dp))
+            Column(Modifier.padding(start = 16.dp)) {
+              Text(job?.label ?: "Draw effects on a photo", style = MaterialTheme.typography.titleMedium)
+              Text("Make parts of it flow, wave, burn or float. Draw or paint where it should happen.", style = MaterialTheme.typography.bodySmall)
+            }
+          }
+        }
+      }
       item(span = { GridItemSpan(maxLineSpan) }) {
         Column {
           Text("Start from a template", style = MaterialTheme.typography.titleMedium)

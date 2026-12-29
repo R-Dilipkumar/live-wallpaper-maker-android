@@ -137,6 +137,7 @@ private fun LayerThumb(storage: StorageLayout, project: Project, layer: Layer) {
 fun LayersPanel(
   editor: ProjectEditor,
   photos: PhotoEditing,
+  onEffects: (Layer) -> Unit,
   storage: StorageLayout,
   project: Project,
   scene: Scene?,
@@ -258,6 +259,12 @@ fun LayersPanel(
         AssistChip(onClick = onEdit, label = { Text("Edit") }, leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
         if (layer.type == LayerType.MEDIA && layer.assetId != null) {
           AssistChip(onClick = onFilters, label = { Text("Filters") }, leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(16.dp)) })
+        }
+        if (project.asset(layer.assetId)?.effects != null) {
+          AssistChip(
+            onClick = { onEffects(layer) }, label = { Text("Change the effects") },
+            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)) },
+          )
         }
         if (project.asset(layer.assetId)?.kind == AssetKind.IMAGE) {
           AssistChip(

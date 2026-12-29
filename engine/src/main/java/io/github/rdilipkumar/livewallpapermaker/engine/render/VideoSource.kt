@@ -31,7 +31,7 @@ import kotlin.math.roundToInt
  */
 internal class VideoSource(
   private val file: File,
-  glHandler: Handler,
+  private val glHandler: Handler,
   private val loader: SourceLoader,
   private val onFrameAvailable: () -> Unit,
 ) : FrameSource {
@@ -78,7 +78,27 @@ internal class VideoSource(
     }
 
     override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-      decoded += Picture(index, info.presentationTimeUs)
+      synchronized(first) {
+        if (firstWanted) {
+          firstWanted = false
+          firstSent = true
+          return c.releaseOutputBuffer(index, true)
+        }
+        decoded += Picture(index, info.presentationTimeUs)
+      }
+    }
+
+    private val first = Any()
+    private var firstWanted = false
+    @Volatile var firstSent = false; private set
+
+    /** Shows the first picture as soon as there is one, without anybody ticking. */
+    fun showFirst() = synchronized(first) {
+      val p = next()
+      if (p != null) {
+        firstSent = true
+        release(p, true)
+      } else firstWanted = true
     }
 
     override fun onError(c: MediaCodec, e: MediaCodec.CodecException) {
@@ -137,6 +157,9 @@ internal class VideoSource(
 
   private var player: Player? = null
   private var wanted = false
+  private var parking = false
+  private var parkingTries = 0
+  private var shownBefore = 0L
   private var opening = false
   private var retryAtMs = 0L
   private var framesSinceStart = 0
@@ -152,7 +175,53 @@ internal class VideoSource(
   /** Starts decoding from the beginning, unless it is running or waiting to try again. */
   fun start() {
     wanted = true
+    parking = false
     if (player == null && !opening && failures == 0) open()
+  }
+
+  /**
+   * Hidden for a while (call with OpenGL ready): puts the first picture up, then frees the decoder. Coming back then starts the loop from the
+   * picture that is already there, instead of jumping to it from wherever it stopped.
+   */
+  fun park() {
+    if (player == null && !opening) return
+    closePlayer()
+    // A picture of the old decoder still in the queue would be taken for the first one, or keep Android from announcing it.
+    repeat(QUEUED_PICTURES) { surfaceTexture.updateTexImage() }
+    pendingLatch = false
+    shownBefore = surfaceTexture.timestamp
+    parking = true
+    parkingTries = 0
+    open()
+  }
+
+  /** Still on the way to its first picture after [park]. */
+  val isParking: Boolean get() = parking
+
+  /** Call when a picture arrived, with OpenGL ready. True once the parked picture is in place. */
+  fun finishParking(): Boolean {
+    if (!parking || player?.firstSent != true) return false
+    pendingLatch = true // Android sometimes says nothing about a picture that did arrive, so look for it
+    latch()
+    if (surfaceTexture.timestamp == shownBefore) return false
+    // Some decoders are still writing the picture they just handed over; closing now would leave the old one in it.
+    val p = player
+    glHandler.postDelayed({ if (parking && player === p) stop() }, PARKING_SETTLE_MS)
+    return true
+  }
+
+  /** Looks for the first picture a few times, then opens the decoder once more, then gives up and frees it. */
+  private fun watchParking(p: Player, looks: Int) {
+    if (!parking || player !== p) return
+    onFrameAvailable()
+    if (surfaceTexture.timestamp != shownBefore) return
+    if (looks < PARKING_LOOKS) return glHandler.postDelayed({ watchParking(p, looks + 1) }, PARKING_LOOK_MS).let {}
+    if (++parkingTries >= PARKING_TRIES) {
+      Log.w(TAG, "The first picture of ${file.name} never arrived, so the last one stays up")
+      return stop()
+    }
+    closePlayer()
+    open()
   }
 
   /** Forgets earlier failures and starts (the wallpaper became visible again). */
@@ -224,10 +293,15 @@ internal class VideoSource(
     skew = 0L
     rebase = true
     framesSinceStart = 0
+    if (parking) {
+      p.showFirst()
+      watchParking(p, 0)
+    }
   }
 
   private fun onFailed(e: Throwable) {
     closePlayer()
+    parking = false
     failures++
     val pause = min(MAX_RETRY_MS, FIRST_RETRY_MS shl min(failures - 1, 10))
     retryAtMs = SystemClock.uptimeMillis() + pause
@@ -341,6 +415,7 @@ internal class VideoSource(
   /** Frees the decoder but keeps the last picture in the texture. */
   fun stop() {
     wanted = false
+    parking = false
     closePlayer()
   }
 
@@ -353,6 +428,12 @@ internal class VideoSource(
 
   private companion object {
     const val TAG = "LwmVideo"
+    const val QUEUED_PICTURES = 4
+
+    const val PARKING_LOOK_MS = 60L
+    const val PARKING_LOOKS = 10
+    const val PARKING_SETTLE_MS = 150L
+    const val PARKING_TRIES = 3
     const val FIRST_RETRY_MS = 500L
     const val MAX_RETRY_MS = 15_000L
     const val MAX_FAILURES = 8

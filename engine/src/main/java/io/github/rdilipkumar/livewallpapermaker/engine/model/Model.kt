@@ -1,5 +1,6 @@
 package io.github.rdilipkumar.livewallpapermaker.engine.model
 
+import io.github.rdilipkumar.livewallpapermaker.engine.effects.EffectScene
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -24,7 +25,7 @@ data class Project(
 
   companion object {
     /** Raise it whenever an older app would misread or lose something, and add the step to [ProjectFormat]. */
-    const val CURRENT_FORMAT = 2
+    const val CURRENT_FORMAT = 3
   }
 }
 
@@ -45,7 +46,15 @@ data class Asset(
   val sticker: StickerInfo? = null,
   /** For IMAGE assets made in the photo editor: how to rebuild it, so it can be edited again. */
   val edit: PhotoEdit? = null,
-)
+  /** For VIDEO assets made by drawing effects on a photo: what was drawn, so it can be changed again. */
+  val effects: EffectScene? = null,
+) {
+  /** The untouched photo this was made from; it stays with the project. */
+  val sourceAssetId: String? get() = edit?.sourceId ?: effects?.sourceId
+
+  /** Files next to the media itself, needed only to edit it again. */
+  val editFiles: List<String> get() = edit?.files.orEmpty() + listOfNotNull(effects?.outlineFile)
+}
 
 /**
  * A photo-editor result is [sourceId] (the untouched photo) with these changes, in this order:
