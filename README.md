@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/example-swordsman.webp" width="280" alt="A drawn swordsman in the dark. The blue fire around his sword flows while he stands still.">
-  <img src="docs/images/example-ink.webp" width="280" alt="An ink drawing of a man with a sword. The huge wave around him rolls while he stands still.">
+  <img src="docs/images/example-swordsman.webp" height="440" alt="A drawn swordsman in the dark. The blue fire around his sword flows while he stands still.">
+  <img src="docs/images/example-ink.webp" height="440" alt="An ink drawing of a man with a sword. The huge wave around him rolls while he stands still.">
   <br>
-  <sub><b>The picture's own fire and ink flow, the person stays still.</b> That is what the Stream effect is for.</sub>
+  <sub><b>The picture's own fire and ink flow, the person stays still.</b> That is what the Stream effect does.<br>I animated these two in 2024, before the app existed. <a href="#license">Artwork credits</a></sub>
 </p>
 
 <p align="center">
